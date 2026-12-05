@@ -1,33 +1,7 @@
-import type { Execution, GeoJsonFeatureCollection } from "../types";
+import type { GeoJsonFeatureCollection } from "../types";
 
 /** Property names, in priority order, treated as the primary metric to visualize. */
 const VALUE_KEYS = ["value", "pm25", "congestion"];
-
-/** Type guard for a GeoJSON FeatureCollection. */
-function isFeatureCollection(v: unknown): v is GeoJsonFeatureCollection {
-  return (
-    typeof v === "object" &&
-    v !== null &&
-    (v as { type?: unknown }).type === "FeatureCollection" &&
-    Array.isArray((v as { features?: unknown }).features)
-  );
-}
-
-/**
- * Parses an execution's raw JSON `result` string into a GeoJSON FeatureCollection.
- * Returns null if the result is missing, unparseable, or not a FeatureCollection.
- */
-export function parseFeatureCollection(
-  execution: Execution | null | undefined,
-): GeoJsonFeatureCollection | null {
-  if (!execution?.result) return null;
-  try {
-    const parsed: unknown = JSON.parse(execution.result);
-    return isFeatureCollection(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
 
 /** Distinct geometry types present in a FeatureCollection, in first-seen order. */
 export function geometryTypes(fc: GeoJsonFeatureCollection | null | undefined): string[] {

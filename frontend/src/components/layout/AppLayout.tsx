@@ -12,8 +12,7 @@ import {
 } from "@mui/material";
 import DashboardIcon from "@mui/icons-material/Dashboard";
 import StorageIcon from "@mui/icons-material/Storage";
-import ExtensionIcon from "@mui/icons-material/Extension";
-import PlayArrowIcon from "@mui/icons-material/PlayArrow";
+import CleaningServicesIcon from "@mui/icons-material/CleaningServices";
 import AccountTreeIcon from "@mui/icons-material/AccountTree";
 import { NavLink, Outlet } from "react-router-dom";
 import type { ReactNode } from "react";
@@ -23,9 +22,8 @@ const DRAWER_WIDTH = 220;
 const NAV: { label: string; to: string; icon: ReactNode }[] = [
   { label: "Dashboard", to: "/", icon: <DashboardIcon /> },
   { label: "Datasets", to: "/datasets", icon: <StorageIcon /> },
-  { label: "Pipeline", to: "/pipeline", icon: <AccountTreeIcon /> },
-  { label: "Components", to: "/components", icon: <ExtensionIcon /> },
-  { label: "Executions", to: "/executions", icon: <PlayArrowIcon /> },
+  { label: "Cleaning", to: "/cleaning", icon: <CleaningServicesIcon /> },
+  { label: "Pipelines", to: "/pipelines", icon: <AccountTreeIcon /> },
 ];
 
 export default function AppLayout() {

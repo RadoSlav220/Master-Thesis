@@ -18,21 +18,20 @@ import PageHeader from "../components/common/PageHeader";
 import { useDatasets } from "../hooks/useDatasets";
 
 /**
- * The pipeline landing page: a table of all datasets. Choose one to open its per-dataset
- * pipeline page, where it is walked through the cleaning and feature-engineering stages.
+ * The cleaning landing page: a table of all datasets. Choose one to open its per-dataset
+ * cleaning page, where its raw measurements are cleaned into a cleaned version.
  */
-export default function Pipeline() {
+export default function Cleaning() {
   const datasets = useDatasets();
   const navigate = useNavigate();
 
-  const open = (id: string) => navigate(`/pipeline/${id}`);
+  const open = (id: string) => navigate(`/cleaning/${id}`);
 
   return (
     <>
-      <PageHeader title="Pipeline" />
+      <PageHeader title="Cleaning" />
       <Typography variant="body1" sx={{ mb: 3 }}>
-        Choose a dataset to process — clean its raw measurements, then engineer features from
-        the cleaned data.
+        Choose a dataset to clean its raw measurements into a cleaned version.
       </Typography>
 
       {datasets.isLoading && <CircularProgress />}

@@ -1,5 +1,3 @@
-export type ExecutionStatus = "CREATED" | "RUNNING" | "COMPLETED" | "FAILED";
-
 export type DatasetType = "CSV";
 
 export type DatasetOrigin = "UPLOAD";
@@ -160,35 +158,6 @@ export interface EdaReport {
 }
 
 export type DatasetVersion = "raw" | "cleaned" | "features";
-
-export interface Component {
-  id: string;
-  name: string;
-  endpointUrl: string;
-  inputSchema: string | null;
-  outputSchema: string | null;
-  description: string | null;
-  expectedMeasurements: string[];
-}
-
-export interface Execution {
-  id: string;
-  datasetId: string;
-  componentId: string;
-  status: ExecutionStatus;
-  result: string | null;
-  errorMessage: string | null;
-  measurementMapping: string | null;
-  createdAt: string;
-  finishedAt: string | null;
-}
-
-export interface CreateExecutionRequest {
-  datasetId: string;
-  componentId: string;
-  /** Component expected-measurement name -> dataset measurement column. */
-  measurementMapping?: Record<string, string>;
-}
 
 /** Minimal GeoJSON types (subset of the spec we render). */
 export type GeoJsonGeometryType =
