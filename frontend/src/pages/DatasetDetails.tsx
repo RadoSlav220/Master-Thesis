@@ -1,5 +1,6 @@
 import {
   Alert,
+  Box,
   Button,
   Card,
   CardContent,
@@ -27,10 +28,47 @@ import {
   useDownloadDataset,
 } from "../hooks/useDatasets";
 import { isDownloadable, isStationDataset } from "../utils/datasetHelpers";
-import type { GeoJsonFeature, GeoJsonFeatureCollection } from "../types";
+import type {
+  ColumnRole,
+  GeoJsonFeature,
+  GeoJsonFeatureCollection,
+  StationMeasurementRenames,
+  StationUploadMapping,
+} from "../types";
 
 /** Max measurement rows shown in the dataset detail preview table. */
 const MEASUREMENT_PREVIEW_LIMIT = 50;
+
+const ROLE_LABELS: Record<ColumnRole, string> = {
+  STATION_ID: "Station ID",
+  LATITUDE: "Latitude",
+  LONGITUDE: "Longitude",
+  TIMESTAMP: "Timestamp",
+  STATION_ATTRIBUTE: "Station attribute",
+  MEASUREMENT: "Measurement",
+  IGNORE: "Ignore",
+};
+
+/** Serialize a dataset's column-role mapping (+ renames) to a JSON file and download it. */
+function exportMapping(
+  datasetName: string,
+  mapping: StationUploadMapping,
+  renames: StationMeasurementRenames | null | undefined,
+) {
+  const payload = {
+    mapping,
+    ...(renames && Object.keys(renames).length > 0 ? { renames } : {}),
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${datasetName.replace(/\s+/g, "-").toLowerCase() || "dataset"}-mapping.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
 
 export default function DatasetDetails() {
   const { id = "" } = useParams();
@@ -73,7 +111,24 @@ export default function DatasetDetails() {
 
   const plottableStationCount = stationFeatureCollection?.features.length ?? 0;
 
+  // The measurement table is wide (matching storage): one column per measurement type,
+  // the sorted union of every type seen across the shown rows.
+  const measurementTypes = useMemo<string[]>(() => {
+    const set = new Set<string>();
+    for (const m of measurements.data ?? []) {
+      for (const type of Object.keys(m.values)) set.add(type);
+    }
+    return Array.from(set).sort();
+  }, [measurements.data]);
+
   const canDownload = dataset.data ? isDownloadable(dataset.data) : false;
+
+  // The column-role mapping the user authored at upload, stored in provenance. Shown as a
+  // read-only panel and exportable as JSON (re-importable in Create Dataset).
+  const provenance = dataset.data?.provenance ?? null;
+  const uploadMapping = provenance?.mapping ?? null;
+  const uploadRenames = provenance?.renames ?? null;
+  const mappingFiles = uploadMapping ? Object.keys(uploadMapping) : [];
 
   return (
     <>
@@ -120,6 +175,67 @@ export default function DatasetDetails() {
               </Typography>
             </CardContent>
           </Card>
+
+          {uploadMapping && mappingFiles.length > 0 && (
+            <Card>
+              <CardContent>
+                <Stack
+                  direction="row"
+                  spacing={1}
+                  sx={{ alignItems: "center", mb: 2, flexWrap: "wrap" }}
+                >
+                  <Typography variant="h6" sx={{}}>
+                    Column mapping
+                  </Typography>
+                  <Box sx={{ flexGrow: 1 }} />
+                  <Button
+                    size="small"
+                    startIcon={<DownloadIcon />}
+                    onClick={() =>
+                      exportMapping(dataset.data.name, uploadMapping, uploadRenames)
+                    }
+                  >
+                    Export
+                  </Button>
+                </Stack>
+                <Typography variant="body2" sx={{ color: "text.secondary", mb: 2 }}>
+                  The role assigned to each column at upload. Export it to reuse the same
+                  mapping when creating another dataset.
+                </Typography>
+                {mappingFiles.map((file) => {
+                  const columns = uploadMapping[file] ?? {};
+                  const fileRenames = uploadRenames?.[file] ?? {};
+                  return (
+                    <Box key={file} sx={{ mb: 2 }}>
+                      <Typography variant="subtitle2" sx={{ mb: 1 }}>
+                        {file}
+                      </Typography>
+                      <Table size="small">
+                        <TableHead>
+                          <TableRow>
+                            <TableCell sx={{ width: "40%" }}>Column</TableCell>
+                            <TableCell sx={{ width: "30%" }}>Role</TableCell>
+                            <TableCell>Measurement name</TableCell>
+                          </TableRow>
+                        </TableHead>
+                        <TableBody>
+                          {Object.entries(columns).map(([col, role]) => (
+                            <TableRow key={col}>
+                              <TableCell>{col}</TableCell>
+                              <TableCell>{ROLE_LABELS[role] ?? role}</TableCell>
+                              <TableCell>
+                                {role === "MEASUREMENT" ? fileRenames[col] ?? col : "—"}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </Box>
+                  );
+                })}
+              </CardContent>
+            </Card>
+          )}
 
           {isStation && (
             <>
@@ -182,24 +298,30 @@ export default function DatasetDetails() {
                         <TableRow>
                           <TableCell>Station ID</TableCell>
                           <TableCell>Timestamp</TableCell>
-                          <TableCell>Type</TableCell>
-                          <TableCell>Value</TableCell>
+                          {measurementTypes.map((type) => (
+                            <TableCell key={type} align="right">
+                              {type}
+                            </TableCell>
+                          ))}
                         </TableRow>
                       </TableHead>
                       <TableBody>
-                        {measurements.data.map((m) => (
-                          <TableRow key={m.id}>
+                        {measurements.data.map((m, i) => (
+                          <TableRow key={`${m.stationExternalId}-${m.timestamp ?? i}`}>
                             <TableCell>{m.stationExternalId}</TableCell>
                             <TableCell>
                               {m.timestamp ? new Date(m.timestamp).toLocaleString() : "—"}
                             </TableCell>
-                            <TableCell>{m.measurementType}</TableCell>
-                            <TableCell>{m.value ?? "—"}</TableCell>
+                            {measurementTypes.map((type) => (
+                              <TableCell key={type} align="right">
+                                {m.values[type] ?? "—"}
+                              </TableCell>
+                            ))}
                           </TableRow>
                         ))}
                         {measurements.data.length === 0 && (
                           <TableRow>
-                            <TableCell colSpan={4} align="center">
+                            <TableCell colSpan={2 + measurementTypes.length} align="center">
                               No measurements.
                             </TableCell>
                           </TableRow>
