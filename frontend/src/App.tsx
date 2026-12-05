@@ -5,6 +5,8 @@ import AppLayout from "./components/layout/AppLayout";
 import Dashboard from "./pages/Dashboard";
 import Datasets from "./pages/Datasets";
 import DatasetDetails from "./pages/DatasetDetails";
+import Pipeline from "./pages/Pipeline";
+import PipelineDataset from "./pages/PipelineDataset";
 import Components from "./pages/Components";
 import Executions from "./pages/Executions";
 
@@ -22,6 +24,8 @@ export default function App() {
               <Route path="/" element={<Dashboard />} />
               <Route path="/datasets" element={<Datasets />} />
               <Route path="/datasets/:id" element={<DatasetDetails />} />
+              <Route path="/pipeline" element={<Pipeline />} />
+              <Route path="/pipeline/:datasetId" element={<PipelineDataset />} />
               <Route path="/components" element={<Components />} />
               <Route path="/executions" element={<Executions />} />
               <Route path="*" element={<Navigate to="/" replace />} />

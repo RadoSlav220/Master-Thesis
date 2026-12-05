@@ -43,9 +43,13 @@ public class StationGeoJsonBuilder {
 
     /** The distinct measurement column names present in a dataset's GraFlex entity. */
     public Set<String> distinctMeasurementTypes(String measurementEntity) {
-        return graFlexClient.readMeasurements(measurementEntity, null).stream()
-                .map(GraFlexMeasurement::measurementType)
-                .collect(Collectors.toSet());
+        Set<String> types = new java.util.HashSet<>();
+        for (GraFlexMeasurement m : graFlexClient.readMeasurements(measurementEntity, null, "raw")) {
+            if (m.values() != null) {
+                types.addAll(m.values().keySet());
+            }
+        }
+        return types;
     }
 
     /**
@@ -56,12 +60,10 @@ public class StationGeoJsonBuilder {
     public JsonNode build(String stationEntity, String measurementEntity, Map<String, String> mapping) {
         List<GraFlexStation> stations = graFlexClient.readStations(stationEntity, null);
 
-        // stationExternalId -> measurementType -> readings
-        Map<String, Map<String, List<GraFlexMeasurement>>> byStation =
-                graFlexClient.readMeasurements(measurementEntity, null).stream()
-                        .collect(Collectors.groupingBy(
-                                GraFlexMeasurement::stationExternalId,
-                                Collectors.groupingBy(GraFlexMeasurement::measurementType)));
+        // stationExternalId -> its wide measurement rows (each carries a timestamp + per-type values)
+        Map<String, List<GraFlexMeasurement>> byStation =
+                graFlexClient.readMeasurements(measurementEntity, null, "raw").stream()
+                        .collect(Collectors.groupingBy(GraFlexMeasurement::stationExternalId));
 
         ArrayNode features = objectMapper.createArrayNode();
         for (GraFlexStation station : stations) {
@@ -82,12 +84,10 @@ public class StationGeoJsonBuilder {
             ObjectNode properties = objectMapper.createObjectNode();
             properties.put("stationId", station.stationExternalId());
 
-            Map<String, List<GraFlexMeasurement>> stationMeasurements =
-                    byStation.getOrDefault(station.stationExternalId(), Map.of());
-            mapping.forEach((expectedName, measurementType) -> {
-                List<GraFlexMeasurement> readings = stationMeasurements.getOrDefault(measurementType, List.of());
-                properties.set(expectedName, series(readings));
-            });
+            List<GraFlexMeasurement> stationRows =
+                    byStation.getOrDefault(station.stationExternalId(), List.of());
+            mapping.forEach((expectedName, measurementType) ->
+                    properties.set(expectedName, series(stationRows, measurementType)));
 
             feature.set("properties", properties);
             features.add(feature);
@@ -99,20 +99,20 @@ public class StationGeoJsonBuilder {
         return collection;
     }
 
-    /** Builds the sorted [{t, v}, ...] series array for a station's readings of one type. */
-    private ArrayNode series(List<GraFlexMeasurement> readings) {
+    /**
+     * Builds the sorted {@code [{t, v}, ...]} series for one measurement type across a
+     * station's wide rows. A row with no reading for that type is skipped.
+     */
+    private ArrayNode series(List<GraFlexMeasurement> rows, String measurementType) {
         ArrayNode array = objectMapper.createArrayNode();
-        readings.stream()
+        rows.stream()
+                .filter(m -> m.values() != null && m.values().get(measurementType) != null)
                 .sorted(Comparator.comparing(m -> parseTimestamp(m.timestamp()),
                         Comparator.nullsLast(Comparator.naturalOrder())))
                 .forEach(m -> {
                     ObjectNode point = objectMapper.createObjectNode();
                     point.put("t", m.timestamp());
-                    if (m.valueNumeric() != null) {
-                        point.put("v", m.valueNumeric());
-                    } else {
-                        point.put("v", m.value());
-                    }
+                    point.put("v", m.values().get(measurementType));
                     array.add(point);
                 });
         return array;

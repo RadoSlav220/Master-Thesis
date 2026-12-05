@@ -10,6 +10,11 @@ import com.thesis.orchestrator.dto.DatasetRequest;
 import com.thesis.orchestrator.dto.DatasetResponse;
 import com.thesis.orchestrator.dto.DatasetStatsResponse;
 import com.thesis.orchestrator.dto.DatasetUpdateRequest;
+import com.thesis.orchestrator.dto.GraFlexEdaReport;
+import com.thesis.orchestrator.dto.GraFlexPipelinePreview;
+import com.thesis.orchestrator.dto.GraFlexPipelineRecipe;
+import com.thesis.orchestrator.dto.GraFlexPipelineResult;
+import com.thesis.orchestrator.dto.GraFlexPipelineStep;
 import com.thesis.orchestrator.dto.GraFlexStats;
 import com.thesis.orchestrator.dto.GraFlexUploadResponse;
 import com.thesis.orchestrator.dto.MeasurementResponse;
@@ -123,18 +128,16 @@ public class DatasetService {
                 .toList();
     }
 
-    /** Returns a dataset's measurements (long format) from GraFlex, capped at {@code limit}. */
-    public List<MeasurementResponse> getMeasurements(UUID datasetId, int limit) {
+    /** Returns a dataset's measurements (wide format) from GraFlex for {@code version}, capped at {@code limit}. */
+    public List<MeasurementResponse> getMeasurements(UUID datasetId, int limit, String version) {
         Dataset dataset = findEntity(datasetId);
         DatasetProvenance.UploadProvenance provenance = graflexProvenance(dataset);
-        return graFlexClient.readMeasurements(provenance.graflexMeasurementEntity(), limit).stream()
+        String resolved = resolveVersion(version);
+        return graFlexClient.readMeasurements(provenance.graflexMeasurementEntity(), limit, resolved).stream()
                 .map(record -> new MeasurementResponse(
-                        null,
                         record.stationExternalId(),
                         parseTimestamp(record.timestamp()),
-                        record.measurementType(),
-                        record.value(),
-                        record.valueNumeric()))
+                        record.values()))
                 .toList();
     }
 
@@ -145,6 +148,91 @@ public class DatasetService {
         GraFlexStats stats = graFlexClient.readStats(
                 provenance.graflexStationEntity(), provenance.graflexMeasurementEntity());
         return new DatasetStatsResponse(stats.stations(), stats.measurements());
+    }
+
+    /** Lists the cleaning steps GraFlex offers (global; not dataset-specific). */
+    public List<GraFlexPipelineStep> listCleaningSteps() {
+        return graFlexClient.listCleaningSteps();
+    }
+
+    /**
+     * Previews a cleaning recipe against a dataset's measurement data: GraFlex applies the
+     * steps in memory and returns a sample + per-step deltas, writing nothing. Only
+     * {@link #commitClean} writes the cleaned version.
+     */
+    public GraFlexPipelinePreview previewClean(UUID datasetId, Object config) {
+        DatasetProvenance.UploadProvenance provenance = graflexProvenance(findEntity(datasetId));
+        return graFlexClient.previewClean(provenance.graflexMeasurementEntity(), config);
+    }
+
+    /**
+     * Commits a cleaning recipe for a dataset: GraFlex writes the cleaned version (and saves
+     * the recipe when {@code configName} is given). The raw version is left untouched.
+     */
+    public GraFlexPipelineResult commitClean(UUID datasetId, Object config, String configName) {
+        DatasetProvenance.UploadProvenance provenance = graflexProvenance(findEntity(datasetId));
+        return graFlexClient.clean(provenance.graflexMeasurementEntity(), config, configName);
+    }
+
+    /**
+     * Returns the cleaning recipe last committed for a dataset (its ordered steps), or
+     * {@code null} if none has been committed yet. Drives the "applied cleaning steps" view.
+     */
+    public GraFlexPipelineRecipe getCleaningRecipe(UUID datasetId) {
+        DatasetProvenance.UploadProvenance provenance = graflexProvenance(findEntity(datasetId));
+        return graFlexClient.getCleaningRecipe(provenance.graflexMeasurementEntity());
+    }
+
+    /** Lists the feature-engineering steps GraFlex offers (global; not dataset-specific). */
+    public List<GraFlexPipelineStep> listFeatureSteps() {
+        return graFlexClient.listFeatureSteps();
+    }
+
+    /**
+     * Previews a feature recipe against a dataset's cleaned measurement data: GraFlex applies
+     * the steps in memory and returns a sample + per-step deltas, writing nothing. Only
+     * {@link #commitFeatures} writes the features version.
+     */
+    public GraFlexPipelinePreview previewFeatures(UUID datasetId, Object config) {
+        DatasetProvenance.UploadProvenance provenance = graflexProvenance(findEntity(datasetId));
+        return graFlexClient.previewFeatures(provenance.graflexMeasurementEntity(), config);
+    }
+
+    /**
+     * Commits a feature recipe for a dataset: GraFlex writes the features version (and saves
+     * the recipe when {@code configName} is given). The cleaned version is left untouched.
+     */
+    public GraFlexPipelineResult commitFeatures(UUID datasetId, Object config, String configName) {
+        DatasetProvenance.UploadProvenance provenance = graflexProvenance(findEntity(datasetId));
+        return graFlexClient.buildFeatures(provenance.graflexMeasurementEntity(), config, configName);
+    }
+
+    /**
+     * Returns the feature recipe last committed for a dataset (its ordered steps), or
+     * {@code null} if none has been committed yet. Drives the "applied feature steps" view.
+     */
+    public GraFlexPipelineRecipe getFeatureRecipe(UUID datasetId) {
+        DatasetProvenance.UploadProvenance provenance = graflexProvenance(findEntity(datasetId));
+        return graFlexClient.getFeatureRecipe(provenance.graflexMeasurementEntity());
+    }
+
+    /**
+     * Runs a read-only EDA (data-quality) report for a dataset against one version of its
+     * measurement data ({@code raw}, {@code cleaned}, or {@code features}). Nothing is written.
+     */
+    public GraFlexEdaReport runEda(UUID datasetId, String version) {
+        DatasetProvenance.UploadProvenance provenance = graflexProvenance(findEntity(datasetId));
+        return graFlexClient.runEda(provenance.graflexMeasurementEntity(), resolveVersion(version));
+    }
+
+    /** Validates + defaults a dataset version name ({@code raw}/{@code cleaned}/{@code features}). */
+    private String resolveVersion(String version) {
+        String resolved = (version == null || version.isBlank()) ? "raw" : version;
+        if (!resolved.equals("raw") && !resolved.equals("cleaned") && !resolved.equals("features")) {
+            throw new InvalidUploadException(
+                    "Unknown version: " + version + " (expected 'raw', 'cleaned', or 'features').");
+        }
+        return resolved;
     }
 
     public List<DatasetResponse> getAll() {

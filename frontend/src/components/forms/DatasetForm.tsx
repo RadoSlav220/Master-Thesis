@@ -26,7 +26,7 @@ import {
 import DeleteIcon from "@mui/icons-material/Delete";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
 import { isAxiosError } from "axios";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useUpdateDataset, useUploadStations } from "../../hooks/useDatasets";
 import type { ColumnRole, Dataset, StationMeasurementRenames, StationUploadMapping } from "../../types";
 
@@ -109,6 +109,10 @@ export default function DatasetForm({ open, onClose, dataset, onCreated }: Datas
   const [renames, setRenames] = useState<Record<string, Record<string, string>>>({});
   const [activeTab, setActiveTab] = useState(0);
   const [headerError, setHeaderError] = useState<string | null>(null);
+  const [importFeedback, setImportFeedback] = useState<
+    { severity: "success" | "warning" | "error"; message: string } | null
+  >(null);
+  const mappingFileInputRef = useRef<HTMLInputElement>(null);
 
   const upload = useUploadStations();
   const update = useUpdateDataset();
@@ -125,6 +129,7 @@ export default function DatasetForm({ open, onClose, dataset, onCreated }: Datas
       setRenames({});
       setActiveTab(0);
       setHeaderError(null);
+      setImportFeedback(null);
     }
   }, [open, dataset]);
 
@@ -145,6 +150,7 @@ export default function DatasetForm({ open, onClose, dataset, onCreated }: Datas
   // On entering step 2, parse headers for any files not yet parsed and seed role guesses.
   const goToMapping = async () => {
     setHeaderError(null);
+    setImportFeedback(null);
     try {
       const nextHeaders = { ...headers };
       const nextRoles = { ...roles };
@@ -190,6 +196,96 @@ export default function DatasetForm({ open, onClose, dataset, onCreated }: Datas
       ...prev,
       [key]: { ...prev[key], [column]: name },
     }));
+  };
+
+  // Import a saved mapping definition ({mapping:{file:{col:ROLE}}, renames?:{...}}) and apply
+  // it to the currently-parsed files by matching on column NAME (filenames are ignored), so a
+  // mapping reused across similar-but-differently-named files still applies. Columns present in
+  // the file but absent from the import keep their current guess; roles in the import that match
+  // no column in any file are reported as unused.
+  const handleImportMapping = async (file: File) => {
+    setImportFeedback(null);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await file.text());
+    } catch {
+      setImportFeedback({ severity: "error", message: "Not a valid JSON file." });
+      return;
+    }
+    const rawMapping = (parsed as { mapping?: unknown })?.mapping;
+    if (!rawMapping || typeof rawMapping !== "object") {
+      setImportFeedback({ severity: "error", message: "No mapping found in that file." });
+      return;
+    }
+    const rawRenames = (parsed as { renames?: unknown }).renames;
+
+    // Flatten the imported {file:{col:ROLE}} into a column-name -> role lookup (last wins),
+    // and likewise for renames. Only keep valid roles.
+    const roleByColumn = new Map<string, ColumnRole>();
+    for (const perFile of Object.values(rawMapping as Record<string, unknown>)) {
+      if (!perFile || typeof perFile !== "object") continue;
+      for (const [col, role] of Object.entries(perFile as Record<string, unknown>)) {
+        if (typeof role === "string" && (ROLES as string[]).includes(role)) {
+          roleByColumn.set(col, role as ColumnRole);
+        }
+      }
+    }
+    const renameByColumn = new Map<string, string>();
+    if (rawRenames && typeof rawRenames === "object") {
+      for (const perFile of Object.values(rawRenames as Record<string, unknown>)) {
+        if (!perFile || typeof perFile !== "object") continue;
+        for (const [col, name] of Object.entries(perFile as Record<string, unknown>)) {
+          if (typeof name === "string" && name.trim()) renameByColumn.set(col, name.trim());
+        }
+      }
+    }
+
+    // Apply to every file's parsed columns, tracking which imported columns got used.
+    const usedColumns = new Set<string>();
+    const nextRoles: Record<string, Record<string, ColumnRole>> = {};
+    const nextRenames: Record<string, Record<string, string>> = {};
+    let appliedCount = 0;
+    for (const f of files) {
+      const key = fileKey(f);
+      const cols = headers[key] ?? [];
+      const fileRoles: Record<string, ColumnRole> = { ...(roles[key] ?? {}) };
+      const fileRenames: Record<string, string> = { ...(renames[key] ?? {}) };
+      for (const col of cols) {
+        const role = roleByColumn.get(col);
+        if (role) {
+          fileRoles[col] = role;
+          usedColumns.add(col);
+          appliedCount += 1;
+          if (role === "MEASUREMENT" && renameByColumn.has(col)) {
+            fileRenames[col] = renameByColumn.get(col) as string;
+          } else {
+            delete fileRenames[col];
+          }
+        }
+      }
+      nextRoles[key] = fileRoles;
+      nextRenames[key] = fileRenames;
+    }
+    setRoles((prev) => ({ ...prev, ...nextRoles }));
+    setRenames((prev) => ({ ...prev, ...nextRenames }));
+
+    const unused = [...roleByColumn.keys()].filter((c) => !usedColumns.has(c));
+    if (appliedCount === 0) {
+      setImportFeedback({
+        severity: "warning",
+        message: "No columns in the imported mapping matched this dataset's columns.",
+      });
+    } else if (unused.length > 0) {
+      setImportFeedback({
+        severity: "warning",
+        message: `Applied roles to ${appliedCount} column(s); not found in the files: ${unused.join(", ")}.`,
+      });
+    } else {
+      setImportFeedback({
+        severity: "success",
+        message: `Applied roles to ${appliedCount} column(s).`,
+      });
+    }
   };
 
   // Files are joined by station id: every file needs exactly one STATION_ID,
@@ -395,6 +491,40 @@ export default function DatasetForm({ open, onClose, dataset, onCreated }: Datas
 
         {step === 1 && (
           <Box sx={{}}>
+            <Stack
+              direction="row"
+              spacing={1}
+              sx={{ alignItems: "center", mb: 1, flexWrap: "wrap" }}
+            >
+              <Typography variant="body2" sx={{ color: "text.secondary" }}>
+                Assign each column a role, or import a saved mapping.
+              </Typography>
+              <Box sx={{ flexGrow: 1 }} />
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<UploadFileIcon />}
+                onClick={() => mappingFileInputRef.current?.click()}
+              >
+                Import mapping
+              </Button>
+              <input
+                ref={mappingFileInputRef}
+                type="file"
+                accept="application/json,.json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleImportMapping(f);
+                  e.target.value = "";
+                }}
+              />
+            </Stack>
+            {importFeedback && (
+              <Alert severity={importFeedback.severity} sx={{ mb: 2 }}>
+                {importFeedback.message}
+              </Alert>
+            )}
             <Tabs
               value={activeTab}
               onChange={(_, v) => setActiveTab(v)}

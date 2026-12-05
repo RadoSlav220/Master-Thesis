@@ -1,10 +1,16 @@
 package com.thesis.orchestrator.controller;
 
+import com.thesis.orchestrator.dto.CleanCommitRequest;
 import com.thesis.orchestrator.dto.DatasetDownload;
 import com.thesis.orchestrator.dto.DatasetRequest;
 import com.thesis.orchestrator.dto.DatasetResponse;
 import com.thesis.orchestrator.dto.DatasetStatsResponse;
 import com.thesis.orchestrator.dto.DatasetUpdateRequest;
+import com.thesis.orchestrator.dto.GraFlexEdaReport;
+import com.thesis.orchestrator.dto.GraFlexPipelinePreview;
+import com.thesis.orchestrator.dto.GraFlexPipelineRecipe;
+import com.thesis.orchestrator.dto.GraFlexPipelineResult;
+import com.thesis.orchestrator.dto.GraFlexPipelineStep;
 import com.thesis.orchestrator.dto.MeasurementResponse;
 import com.thesis.orchestrator.dto.StationResponse;
 import com.thesis.orchestrator.service.DatasetService;
@@ -28,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -62,13 +69,78 @@ public class DatasetController {
     @GetMapping("/{id}/measurements")
     public List<MeasurementResponse> getMeasurements(
             @PathVariable UUID id,
-            @RequestParam(value = "limit", defaultValue = "500") int limit) {
-        return datasetService.getMeasurements(id, limit);
+            @RequestParam(value = "limit", defaultValue = "500") int limit,
+            @RequestParam(value = "version", defaultValue = "raw") String version) {
+        return datasetService.getMeasurements(id, limit, version);
     }
 
     @GetMapping("/{id}/stats")
     public DatasetStatsResponse getStats(@PathVariable UUID id) {
         return datasetService.getStats(id);
+    }
+
+    /** Lists the cleaning steps GraFlex offers (global; drives the step dialog). */
+    @GetMapping("/cleaning/steps")
+    public List<GraFlexPipelineStep> cleaningSteps() {
+        return datasetService.listCleaningSteps();
+    }
+
+    /** Previews a cleaning recipe (writes nothing): returns a sample + per-step deltas. */
+    @PostMapping("/{id}/clean/preview")
+    public GraFlexPipelinePreview previewClean(
+            @PathVariable UUID id,
+            @RequestBody Map<String, Object> config) {
+        return datasetService.previewClean(id, config);
+    }
+
+    /** Commits a cleaning recipe: writes the cleaned version (and optionally saves the recipe). */
+    @PostMapping("/{id}/clean")
+    public GraFlexPipelineResult clean(
+            @PathVariable UUID id,
+            @RequestBody CleanCommitRequest request) {
+        return datasetService.commitClean(id, request.config(), request.configName());
+    }
+
+    /** Returns the cleaning recipe last committed for the dataset, or {@code null} if none. */
+    @GetMapping("/{id}/clean/recipe")
+    public GraFlexPipelineRecipe cleaningRecipe(@PathVariable UUID id) {
+        return datasetService.getCleaningRecipe(id);
+    }
+
+    /** Lists the feature-engineering steps GraFlex offers (global; drives the step dialog). */
+    @GetMapping("/feature/steps")
+    public List<GraFlexPipelineStep> featureSteps() {
+        return datasetService.listFeatureSteps();
+    }
+
+    /** Previews a feature recipe (writes nothing): returns a sample + per-step deltas. */
+    @PostMapping("/{id}/features/preview")
+    public GraFlexPipelinePreview previewFeatures(
+            @PathVariable UUID id,
+            @RequestBody Map<String, Object> config) {
+        return datasetService.previewFeatures(id, config);
+    }
+
+    /** Commits a feature recipe: writes the features version (and optionally saves the recipe). */
+    @PostMapping("/{id}/features")
+    public GraFlexPipelineResult features(
+            @PathVariable UUID id,
+            @RequestBody CleanCommitRequest request) {
+        return datasetService.commitFeatures(id, request.config(), request.configName());
+    }
+
+    /** Returns the feature recipe last committed for the dataset, or {@code null} if none. */
+    @GetMapping("/{id}/features/recipe")
+    public GraFlexPipelineRecipe featureRecipe(@PathVariable UUID id) {
+        return datasetService.getFeatureRecipe(id);
+    }
+
+    /** Runs a read-only EDA (data-quality) report against the {@code raw} or {@code cleaned} version. */
+    @GetMapping("/{id}/eda")
+    public GraFlexEdaReport eda(
+            @PathVariable UUID id,
+            @RequestParam(value = "version", defaultValue = "raw") String version) {
+        return datasetService.runEda(id, version);
     }
 
     @GetMapping

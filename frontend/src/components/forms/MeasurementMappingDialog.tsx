@@ -43,7 +43,10 @@ export default function MeasurementMappingDialog({
   const [mapping, setMapping] = useState<Record<string, string>>({});
 
   const availableTypes = useMemo(() => {
-    const set = new Set((measurements.data ?? []).map((m) => m.measurementType));
+    const set = new Set<string>();
+    for (const m of measurements.data ?? []) {
+      for (const type of Object.keys(m.values)) set.add(type);
+    }
     return Array.from(set).sort();
   }, [measurements.data]);
 

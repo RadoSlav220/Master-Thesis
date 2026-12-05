@@ -2,7 +2,12 @@ package com.thesis.orchestrator.integration;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.thesis.orchestrator.dto.GraFlexEdaReport;
 import com.thesis.orchestrator.dto.GraFlexMeasurement;
+import com.thesis.orchestrator.dto.GraFlexPipelinePreview;
+import com.thesis.orchestrator.dto.GraFlexPipelineRecipe;
+import com.thesis.orchestrator.dto.GraFlexPipelineResult;
+import com.thesis.orchestrator.dto.GraFlexPipelineStep;
 import com.thesis.orchestrator.dto.GraFlexStation;
 import com.thesis.orchestrator.dto.GraFlexStats;
 import com.thesis.orchestrator.dto.GraFlexUploadResponse;
@@ -25,6 +30,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -128,11 +134,27 @@ public class GraFlexClient {
         });
     }
 
-    /** Reads a dataset's measurements from GraFlex (long format, capped at {@code limit}). */
-    public List<GraFlexMeasurement> readMeasurements(String measurementEntity, Integer limit) {
-        String uri = serviceUrl + "/datasets/" + measurementEntity + "/measurements"
-                + (limit != null ? "?limit=" + limit : "");
-        return getList(uri, new ParameterizedTypeReference<List<GraFlexMeasurement>>() {
+    /**
+     * Reads a dataset's measurements (wide format) from GraFlex for a given version.
+     *
+     * @param measurementEntity the GraFlex measurement entity id
+     * @param limit             the max rows, or null for all
+     * @param version           which stored version to read ({@code raw}/{@code cleaned}/{@code features})
+     */
+    public List<GraFlexMeasurement> readMeasurements(String measurementEntity, Integer limit, String version) {
+        StringBuilder uri = new StringBuilder(serviceUrl)
+                .append("/datasets/").append(measurementEntity).append("/measurements");
+        List<String> params = new java.util.ArrayList<>();
+        if (limit != null) {
+            params.add("limit=" + limit);
+        }
+        if (version != null && !version.isBlank()) {
+            params.add("version=" + version);
+        }
+        if (!params.isEmpty()) {
+            uri.append("?").append(String.join("&", params));
+        }
+        return getList(uri.toString(), new ParameterizedTypeReference<List<GraFlexMeasurement>>() {
         });
     }
 
@@ -150,7 +172,145 @@ public class GraFlexClient {
         }
     }
 
+    /** Lists the cleaning steps GraFlex offers, each with its parameter JSON Schema. */
+    public List<GraFlexPipelineStep> listCleaningSteps() {
+        return getList(serviceUrl + "/cleaning-steps",
+                new ParameterizedTypeReference<List<GraFlexPipelineStep>>() {
+                });
+    }
+
+    /**
+     * Previews a cleaning recipe against a measurement entity's raw version: GraFlex applies
+     * the steps in memory and returns a sample + per-step deltas, writing nothing.
+     *
+     * @param measurementEntity the GraFlex measurement entity to clean
+     * @param config            the cleaning config ({@code {steps: [...]}}) as sent to GraFlex
+     */
+    public GraFlexPipelinePreview previewClean(String measurementEntity, Object config) {
+        String uri = serviceUrl + "/entities/" + measurementEntity + "/clean/preview?project_id=default";
+        return postJson(uri, Map.of("config", config), GraFlexPipelinePreview.class);
+    }
+
+    /**
+     * Commits a cleaning recipe: GraFlex writes the {@code __cleaned} version and, when
+     * {@code configName} is given, saves the recipe as a reusable config. The raw version is
+     * left untouched.
+     *
+     * @param measurementEntity the GraFlex measurement entity to clean
+     * @param config            the cleaning config ({@code {steps: [...]}}) as sent to GraFlex
+     * @param configName        an optional name to save the recipe under; null to not save
+     */
+    public GraFlexPipelineResult clean(String measurementEntity, Object config, String configName) {
+        String uri = serviceUrl + "/entities/" + measurementEntity + "/clean?project_id=default";
+        java.util.HashMap<String, Object> body = new java.util.HashMap<>();
+        body.put("config", config);
+        body.put("config_name", configName);
+        return postJson(uri, body, GraFlexPipelineResult.class);
+    }
+
+    /** Lists the feature-engineering steps GraFlex offers, each with its parameter JSON Schema. */
+    public List<GraFlexPipelineStep> listFeatureSteps() {
+        return getList(serviceUrl + "/feature-steps",
+                new ParameterizedTypeReference<List<GraFlexPipelineStep>>() {
+                });
+    }
+
+    /**
+     * Previews a feature recipe against a measurement entity's cleaned version: GraFlex applies
+     * the steps in memory and returns a sample + per-step deltas, writing nothing.
+     *
+     * @param measurementEntity the GraFlex measurement entity to engineer features for
+     * @param config            the feature config ({@code {steps: [...]}}) as sent to GraFlex
+     */
+    public GraFlexPipelinePreview previewFeatures(String measurementEntity, Object config) {
+        String uri = serviceUrl + "/entities/" + measurementEntity + "/features/preview?project_id=default";
+        return postJson(uri, Map.of("config", config), GraFlexPipelinePreview.class);
+    }
+
+    /**
+     * Commits a feature recipe: GraFlex writes the {@code __features} version and, when
+     * {@code configName} is given, saves the recipe as a reusable config. The cleaned version is
+     * left untouched.
+     *
+     * @param measurementEntity the GraFlex measurement entity to engineer features for
+     * @param config            the feature config ({@code {steps: [...]}}) as sent to GraFlex
+     * @param configName        an optional name to save the recipe under; null to not save
+     */
+    public GraFlexPipelineResult buildFeatures(String measurementEntity, Object config, String configName) {
+        String uri = serviceUrl + "/entities/" + measurementEntity + "/features?project_id=default";
+        java.util.HashMap<String, Object> body = new java.util.HashMap<>();
+        body.put("config", config);
+        body.put("config_name", configName);
+        return postJson(uri, body, GraFlexPipelineResult.class);
+    }
+
+    /**
+     * Reads back the cleaning recipe last committed for a measurement entity, or {@code null}
+     * if none has been committed yet (GraFlex returns a {@code null} body in that case). Lets
+     * the platform show the applied cleaning steps after a reload.
+     *
+     * @param measurementEntity the GraFlex measurement entity whose recipe to read
+     */
+    public GraFlexPipelineRecipe getCleaningRecipe(String measurementEntity) {
+        String uri = serviceUrl + "/entities/" + measurementEntity + "/clean?project_id=default";
+        return getJson(uri, GraFlexPipelineRecipe.class);
+    }
+
+    /**
+     * Reads back the feature recipe last committed for a measurement entity, or {@code null}
+     * if none has been committed yet. The feature-stage mirror of {@link #getCleaningRecipe}.
+     *
+     * @param measurementEntity the GraFlex measurement entity whose recipe to read
+     */
+    public GraFlexPipelineRecipe getFeatureRecipe(String measurementEntity) {
+        String uri = serviceUrl + "/entities/" + measurementEntity + "/features?project_id=default";
+        return getJson(uri, GraFlexPipelineRecipe.class);
+    }
+
+    /**
+     * Runs a read-only EDA (data-quality) report against one stored version of a measurement
+     * entity. Nothing is written. A 4xx from GraFlex (e.g. the cleaned version does not exist
+     * yet) surfaces as {@link InvalidDataException}.
+     *
+     * @param measurementEntity the GraFlex measurement entity to analyse
+     * @param version           which version to read ({@code raw}, {@code cleaned}, {@code features})
+     */
+    public GraFlexEdaReport runEda(String measurementEntity, String version) {
+        String uri = serviceUrl + "/entities/" + measurementEntity + "/eda?project_id=default";
+        return postJson(uri, Map.of("version", version), GraFlexEdaReport.class);
+    }
+
+    /** POSTs a JSON body and maps GraFlex's 4xx/5xx to the shared exceptions. */
+    private <T> T postJson(String uri, Object body, Class<T> type) {
+        try {
+            return restClient.post()
+                    .uri(uri)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .retrieve()
+                    .body(type);
+        } catch (RestClientResponseException ex) {
+            if (ex.getStatusCode().is4xxClientError()) {
+                throw new InvalidDataException("GraFlex rejected the request: " + detailOf(ex));
+            }
+            throw new DatasetAnalysisException("GraFlex request failed: " + ex.getMessage(), ex);
+        } catch (Exception ex) {
+            throw new DatasetAnalysisException("GraFlex request failed: " + ex.getMessage(), ex);
+        }
+    }
+
     private <T> List<T> getList(String uri, ParameterizedTypeReference<List<T>> type) {
+        try {
+            return restClient.get().uri(uri).retrieve().body(type);
+        } catch (RestClientResponseException ex) {
+            throw new DatasetAnalysisException("GraFlex read failed: " + detailOf(ex), ex);
+        } catch (Exception ex) {
+            throw new DatasetAnalysisException("GraFlex read failed: " + ex.getMessage(), ex);
+        }
+    }
+
+    /** GETs a JSON object and maps GraFlex's failures to {@link DatasetAnalysisException}. */
+    private <T> T getJson(String uri, Class<T> type) {
         try {
             return restClient.get().uri(uri).retrieve().body(type);
         } catch (RestClientResponseException ex) {

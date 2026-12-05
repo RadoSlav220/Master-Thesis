@@ -12,7 +12,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -44,7 +43,7 @@ public class StationCsvZipBuilder {
     /** Builds the {@code stations.csv} + {@code measurements.csv} archive for a dataset. */
     public byte[] build(String stationEntity, String measurementEntity) {
         List<GraFlexStation> stations = graFlexClient.readStations(stationEntity, null);
-        List<GraFlexMeasurement> measurements = graFlexClient.readMeasurements(measurementEntity, null);
+        List<GraFlexMeasurement> measurements = graFlexClient.readMeasurements(measurementEntity, null, "raw");
 
         byte[] stationsCsv = buildStationsCsv(stations);
         byte[] measurementsCsv = buildMeasurementsCsv(measurements);
@@ -92,15 +91,12 @@ public class StationCsvZipBuilder {
     }
 
     private byte[] buildMeasurementsCsv(List<GraFlexMeasurement> measurements) {
-        // Sorted distinct measurement types -> wide columns.
+        // Each row is already wide; collect the sorted union of measurement types for columns.
         TreeSet<String> types = new TreeSet<>();
-        // (stationId, timestamp) -> (type -> value); last write wins on a collision.
-        Map<String, Map<String, String>> rows = new java.util.LinkedHashMap<>();
         for (GraFlexMeasurement m : measurements) {
-            types.add(m.measurementType());
-            String ts = m.timestamp() == null ? "" : m.timestamp();
-            String key = m.stationExternalId() + "\u0000" + ts;
-            rows.computeIfAbsent(key, k -> new TreeMap<>()).put(m.measurementType(), m.value());
+            if (m.values() != null) {
+                types.addAll(m.values().keySet());
+            }
         }
 
         StringBuilder sb = new StringBuilder();
@@ -108,16 +104,14 @@ public class StationCsvZipBuilder {
         header.addAll(types);
         writeRow(sb, header);
 
-        for (Map.Entry<String, Map<String, String>> entry : rows.entrySet()) {
-            String[] parts = entry.getKey().split("\u0000", 2);
-            String stationId = parts[0];
-            String timestamp = parts.length > 1 ? parts[1] : "";
-            Map<String, String> values = entry.getValue();
+        for (GraFlexMeasurement m : measurements) {
+            Map<String, Double> values = m.values() == null ? Map.of() : m.values();
             List<String> row = new java.util.ArrayList<>();
-            row.add(stationId);
-            row.add(timestamp);
+            row.add(m.stationExternalId());
+            row.add(m.timestamp() == null ? "" : m.timestamp());
             for (String type : types) {
-                row.add(values.getOrDefault(type, ""));
+                Double value = values.get(type);
+                row.add(value == null ? "" : String.valueOf(value));
             }
             writeRow(sb, row);
         }

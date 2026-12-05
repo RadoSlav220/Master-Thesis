@@ -2,16 +2,16 @@ package com.thesis.orchestrator.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
+import java.util.Map;
+
 /**
- * One measurement reading as GraFlex returns it from the measurement read endpoint.
- * GraFlex unpivots its wide storage back to this long shape (one record per
- * station/timestamp/type), matching the platform's {@link MeasurementResponse}.
+ * One measurement row as GraFlex returns it from the measurement read endpoint, in the
+ * **wide** shape it stores: a station/timestamp identity plus a map of the per-type
+ * numeric readings ({@code {pm2_5: 42.5, no2: 31.2, ...}}), missing cells omitted.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record GraFlexMeasurement(
         String stationExternalId,
         String timestamp,
-        String measurementType,
-        String value,
-        Double valueNumeric) {
+        Map<String, Double> values) {
 }
