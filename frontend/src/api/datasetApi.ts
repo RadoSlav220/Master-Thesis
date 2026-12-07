@@ -75,6 +75,10 @@ export const datasetApi = {
     const { data } = await apiClient.get<PipelineStep[]>("/datasets/cleaning/steps");
     return data;
   },
+  listFeatureSteps: async (): Promise<PipelineStep[]> => {
+    const { data } = await apiClient.get<PipelineStep[]>("/datasets/feature/steps");
+    return data;
+  },
   previewClean: async (id: string, steps: PipelineStepSpec[]): Promise<PipelinePreview> => {
     const { data } = await apiClient.post<PipelinePreview>(`/datasets/${id}/clean/preview`, {
       steps,

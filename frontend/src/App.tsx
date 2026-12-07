@@ -8,6 +8,7 @@ import DatasetDetails from "./pages/DatasetDetails";
 import Cleaning from "./pages/Cleaning";
 import CleaningDataset from "./pages/CleaningDataset";
 import Pipelines from "./pages/Pipelines";
+import PipelineEditor from "./pages/PipelineEditor";
 
 const queryClient = new QueryClient();
 const theme = createTheme({ palette: { mode: "light" } });
@@ -26,6 +27,7 @@ export default function App() {
               <Route path="/cleaning" element={<Cleaning />} />
               <Route path="/cleaning/:datasetId" element={<CleaningDataset />} />
               <Route path="/pipelines" element={<Pipelines />} />
+              <Route path="/pipelines/:id" element={<PipelineEditor />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>
