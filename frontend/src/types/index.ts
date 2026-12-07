@@ -159,6 +159,62 @@ export interface EdaReport {
 
 export type DatasetVersion = "raw" | "cleaned" | "features";
 
+/**
+ * A node in a pipeline DAG:
+ * - `source` — a cleaned dataset, a starting point;
+ * - `step` — one GraFlex feature-engineering step applied to its input;
+ * - `merge` — combines two or more upstream nodes into one (a join of datasets/states).
+ * `position` is the canvas coordinate; `data` carries the node-kind-specific payload.
+ */
+export interface PipelineNode {
+  id: string;
+  kind: "source" | "step" | "merge";
+  position: { x: number; y: number };
+  data: {
+    /** Source node: the dataset this node reads from, and a display label. */
+    datasetId?: string;
+    label?: string;
+    /** Step node: the GraFlex feature-step type and its filled-in params. */
+    stepType?: string;
+    config?: Record<string, unknown>;
+  };
+}
+
+/** A directed edge in a pipeline DAG: data flows from `source` node to `target` node. */
+export interface PipelineEdge {
+  id: string;
+  source: string;
+  target: string;
+}
+
+/** The whole pipeline DAG: nodes plus the edges connecting them. */
+export interface PipelineGraph {
+  nodes: PipelineNode[];
+  edges: PipelineEdge[];
+}
+
+/** A feature-engineering pipeline (a saved DAG authored on the Pipelines canvas). */
+export interface Pipeline {
+  id: string;
+  name: string;
+  description: string | null;
+  graph: PipelineGraph | null;
+  createdAt: string;
+  updatedAt: string | null;
+}
+
+export interface CreatePipelineRequest {
+  name: string;
+  description?: string;
+  graph?: PipelineGraph;
+}
+
+export interface UpdatePipelineRequest {
+  name: string;
+  description?: string;
+  graph?: PipelineGraph;
+}
+
 /** Minimal GeoJSON types (subset of the spec we render). */
 export type GeoJsonGeometryType =
   | "Point"

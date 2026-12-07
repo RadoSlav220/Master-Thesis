@@ -85,6 +85,11 @@ export function useCleaningSteps() {
   return useQuery({ queryKey: ["cleaning-steps"], queryFn: datasetApi.listCleaningSteps });
 }
 
+/** The feature-engineering steps GraFlex offers (global; drives the pipeline node palette). */
+export function useFeatureSteps() {
+  return useQuery({ queryKey: ["feature-steps"], queryFn: datasetApi.listFeatureSteps });
+}
+
 /** Preview a cleaning recipe (writes nothing); returns a sample + per-step deltas. */
 export function usePreviewClean(id: string) {
   return useMutation({
