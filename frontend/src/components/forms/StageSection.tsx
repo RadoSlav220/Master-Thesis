@@ -33,7 +33,7 @@ import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import type { UseMutationResult, UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useDatasetMeasurements, useEda } from "../../hooks/useDatasets";
+import { useDatasetMeasurements } from "../../hooks/useDatasets";
 import type {
   DatasetVersion,
   EdaReport,
@@ -50,9 +50,96 @@ import SchemaFields from "./SchemaFields";
 /** Max committed-output rows shown in the stage's result preview. */
 const OUTPUT_PREVIEW_LIMIT = 50;
 
+/**
+ * Human-readable display metadata for GraFlex cleaning step types (keyed by the raw registry
+ * name). GraFlex's step names are terse snake_case identifiers and GraFlex — a data-processing
+ * engine — rightly knows nothing about how a UI presents them, so the label + description a user
+ * reads live here, in the presentation layer. Unknown/new step types fall back to a prettified
+ * version of their raw name (see {@link stepDisplayName}) and no description, so a step added in
+ * GraFlex still reads decently until a curated entry is added here.
+ */
+const STEP_DISPLAY: Record<string, { label: string; description: string }> = {
+  replace_sentinels_with_null: {
+    label: "Replace sentinel values with null",
+    description:
+      "Turn a column's declared missing-value sentinels (e.g. -999) into real nulls so later steps don't treat them as readings.",
+  },
+  drop_duplicate_rows: {
+    label: "Drop duplicate rows",
+    description: "Remove rows that are identical to another row in every column.",
+  },
+  drop_duplicate_keys: {
+    label: "Drop duplicate keys",
+    description:
+      "Remove rows that share a primary key with another row (conflicting readings), keeping the first or last.",
+  },
+  drop_columns: {
+    label: "Drop columns",
+    description: "Remove the named columns from the cleaned version entirely.",
+  },
+  drop_rows_missing: {
+    label: "Drop rows with missing values",
+    description:
+      "Drop rows holding a null in any of the named columns (or the schema's non-nullable columns when none are named).",
+  },
+  fill_missing: {
+    label: "Fill missing values",
+    description:
+      "Fill a column's nulls using the mean, median, mode, a constant, or by carrying a neighbouring value forward/backward.",
+  },
+  enforce_valid_range: {
+    label: "Enforce valid range",
+    description:
+      "Resolve values outside a column's declared valid range by clipping to the bound, nulling, or dropping the row.",
+  },
+  handle_outliers: {
+    label: "Handle outliers",
+    description:
+      "Flag statistical outliers from data-driven bounds (IQR, z-score, or quantiles) and clip, null, or drop them.",
+  },
+  map_unknown_categories: {
+    label: "Map unknown categories",
+    description:
+      "Resolve categorical values outside a column's declared domain by mapping them to a default or nulling them.",
+  },
+  drop_rows_flagged: {
+    label: "Drop flagged rows",
+    description:
+      "Drop rows that violate their schema's constraints in several columns at once (likely garbage rows).",
+  },
+  drop_orphaned_foreign_keys: {
+    label: "Drop orphaned foreign keys",
+    description:
+      "Drop rows whose foreign key resolves to no row in another entity's stored version.",
+  },
+  transform_column: {
+    label: "Transform column",
+    description:
+      "Apply a chain of value transforms to one column (rounding, unit conversion, code remaps, and more).",
+  },
+  cast_to_declared_types: {
+    label: "Cast to declared types",
+    description:
+      "Cast every column to the type its schema declares, nulling values that will not convert. Best run last.",
+  },
+};
+
+/** A readable label for a cleaning step type, falling back to a prettified raw name. */
+function stepDisplayName(type: string): string {
+  if (STEP_DISPLAY[type]) return STEP_DISPLAY[type].label;
+  const spaced = type.replace(/_/g, " ").trim();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+/** A one-line description of a cleaning step type, or empty for an unknown/new type. */
+function stepDescription(type: string): string {
+  return STEP_DISPLAY[type]?.description ?? "";
+}
+
 type StepsQuery = UseQueryResult<PipelineStep[]>;
 type RecipeQuery = UseQueryResult<PipelineRecipe | null>;
 type PreviewMutation = UseMutationResult<PipelinePreview, unknown, PipelineStepSpec[]>;
+type AnalyzeMutation = UseMutationResult<EdaReport, unknown, PipelineStepSpec[]>;
 type CommitMutation = UseMutationResult<
   PipelineResult,
   unknown,
@@ -61,20 +148,22 @@ type CommitMutation = UseMutationResult<
 
 interface StageSectionProps {
   datasetId: string;
-  /** Heading, e.g. "Cleaning" / "Feature engineering". */
+  /** Heading, e.g. "Cleaning". */
   title: string;
   /** One-line explanation shown under the heading. */
   description: string;
-  /** Lowercase noun for the written output, e.g. "cleaned" / "features" (used in messages). */
+  /** Lowercase noun for the written output, e.g. "cleaned" (used in messages). */
   outputNoun: string;
   /** The version this stage writes, whose committed rows are previewed. */
   outputVersion: DatasetVersion;
-  /** The version this stage reads (shown as the "before" data-quality panel). */
+  /** The version this stage reads (the recipe's source). */
   sourceVersion: DatasetVersion;
   stepsQuery: StepsQuery;
   /** The recipe last committed for this stage (its applied steps), read back from GraFlex. */
   recipeQuery: RecipeQuery;
   preview: PreviewMutation;
+  /** Runs EDA on the potential (uncommitted) result of the current recipe; writes nothing. */
+  analyze: AnalyzeMutation;
   commit: CommitMutation;
 }
 
@@ -85,13 +174,12 @@ interface StageSectionProps {
  *   a clear, numbered list that survives a reload (the committed recipe is read back from
  *   GraFlex), with buttons to download the recipe as JSON or edit it.
  * - **Edit** (default when nothing is committed yet): build a recipe of GraFlex steps — add,
- *   remove, reorder, or change a step's params — preview its effect (writes nothing), then
- *   commit (writes the output version and persists the recipe). On a successful commit the
- *   section flips back to the read view.
+ *   remove, reorder, or change a step's params — preview its effect, analyze the data quality of
+ *   the potential result (both write nothing), then commit (writes the output version and
+ *   persists the recipe). On a successful commit the section flips back to the read view.
+ *   Editing happens inline on the page (not in a dialog).
  *
- * Below both modes: the committed output rows and a before/after data-quality comparison.
- * Shared by the cleaning and feature-engineering stages — they differ only in which
- * steps/endpoints they drive and which versions they read and write.
+ * Below both modes: the committed output rows.
  */
 export default function StageSection({
   datasetId,
@@ -99,16 +187,19 @@ export default function StageSection({
   description,
   outputNoun,
   outputVersion,
-  sourceVersion,
   stepsQuery,
   recipeQuery,
   preview,
+  analyze,
   commit,
 }: StageSectionProps) {
   const [recipe, setRecipe] = useState<PipelineStepSpec[]>([]);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editIndex, setEditIndex] = useState<number | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
+  // The recipe (serialized) the last Preview was produced from, so we can flag the shown result
+  // as stale once the live recipe diverges from it. null = no preview captured yet.
+  const [previewRecipe, setPreviewRecipe] = useState<string | null>(null);
 
   const committed = recipeQuery.data ?? null;
   const committedSteps = useMemo(() => committed?.config?.steps ?? [], [committed]);
@@ -118,8 +209,6 @@ export default function StageSection({
     setRecipe(committedSteps);
   }, [committedSteps]);
 
-  const beforeEda = useEda(datasetId, sourceVersion);
-  const afterEda = useEda(datasetId, outputVersion);
   const outputRows = useDatasetMeasurements(datasetId, OUTPUT_PREVIEW_LIMIT, outputVersion);
 
   const addStep = (spec: PipelineStepSpec) => {
@@ -159,13 +248,23 @@ export default function StageSection({
     });
   };
 
-  const runPreview = () => preview.mutate(recipe);
+  const liveRecipe = useMemo(() => JSON.stringify(recipe), [recipe]);
+  const previewStale =
+    (preview.data != null || analyze.data != null) && previewRecipe !== liveRecipe;
+
+  // One "Preview" runs both the row sample and the data-quality (EDA) report over the recipe's
+  // potential result; neither writes anything. They hit separate GraFlex endpoints but are shown
+  // together as a single Preview, so we fire and snapshot them as one.
+  const runPreview = () => {
+    setPreviewRecipe(liveRecipe);
+    preview.mutate(recipe);
+    analyze.mutate(recipe);
+  };
   const runCommit = () =>
     commit.mutate(
       { steps: recipe },
       {
         onSuccess: () => {
-          afterEda.refetch();
           outputRows.refetch();
           recipeQuery.refetch();
           setEditorOpen(false);
@@ -177,13 +276,17 @@ export default function StageSection({
   const openEditor = () => {
     setRecipe(committedSteps);
     preview.reset();
+    analyze.reset();
     commit.reset();
+    setPreviewRecipe(null);
     setEditorOpen(true);
   };
 
   const closeEditor = () => {
     setRecipe(committedSteps);
     preview.reset();
+    analyze.reset();
+    setPreviewRecipe(null);
     setEditorOpen(false);
   };
 
@@ -193,9 +296,6 @@ export default function StageSection({
   return (
     <Card>
       <CardContent>
-        <Typography variant="h6" gutterBottom>
-          {title}
-        </Typography>
         <Typography variant="body2" sx={{ color: "text.secondary", mb: 2 }}>
           {description}
         </Typography>
@@ -203,13 +303,34 @@ export default function StageSection({
         {stepsQuery.isLoading && <CircularProgress size={24} />}
         {stepsQuery.isError && <Alert severity="error">Failed to load steps.</Alert>}
 
-        {stepsQuery.data && (
-          <AppliedRecipe
-            steps={committedSteps}
-            onEdit={openEditor}
-            onDownload={downloadCommitted}
-          />
-        )}
+        {stepsQuery.data &&
+          (editorOpen ? (
+            <RecipeEditor
+              title={title}
+              outputNoun={outputNoun}
+              stepsAvailable={stepsQuery.data}
+              recipe={recipe}
+              preview={preview}
+              analyze={analyze}
+              commit={commit}
+              previewStale={previewStale}
+              onClose={closeEditor}
+              onAddStep={openAddDialog}
+              onEditStep={openEditDialog}
+              onRemoveStep={removeStep}
+              onMoveStep={moveStep}
+              onPreview={runPreview}
+              onCommit={runCommit}
+              onDownload={downloadRecipe}
+              onImport={importRecipe}
+            />
+          ) : (
+            <AppliedRecipe
+              steps={committedSteps}
+              onEdit={openEditor}
+              onDownload={downloadCommitted}
+            />
+          ))}
 
         {commit.isSuccess && !editorOpen && (
           <Alert severity="success" sx={{ mt: 2 }}>
@@ -231,40 +352,6 @@ export default function StageSection({
           </>
         )}
 
-        <Divider sx={{ my: 3 }} />
-
-        {/* Before / after data-quality */}
-        <Typography variant="subtitle1" gutterBottom>
-          Data quality
-        </Typography>
-        <Stack
-          direction={{ xs: "column", md: "row" }}
-          spacing={2}
-          sx={{ alignItems: "stretch" }}
-        >
-          <EdaPanel title={`Before (${sourceVersion})`} query={beforeEda} emptyNoun={sourceVersion} />
-          <EdaPanel title={`After (${outputVersion})`} query={afterEda} emptyNoun={outputNoun} />
-        </Stack>
-
-        <RecipeEditorDialog
-          open={editorOpen}
-          title={title}
-          outputNoun={outputNoun}
-          stepsAvailable={stepsQuery.data ?? []}
-          recipe={recipe}
-          preview={preview}
-          commit={commit}
-          onClose={closeEditor}
-          onAddStep={openAddDialog}
-          onEditStep={openEditDialog}
-          onRemoveStep={removeStep}
-          onMoveStep={moveStep}
-          onPreview={runPreview}
-          onCommit={runCommit}
-          onDownload={downloadRecipe}
-          onImport={importRecipe}
-        />
-
         <StepDialog
           open={dialogOpen}
           steps={stepsQuery.data ?? []}
@@ -281,18 +368,20 @@ export default function StageSection({
 }
 
 /**
- * The recipe editor: a large centered dialog holding the whole build → preview → commit loop.
- * The page behind keeps the read-only applied recipe + committed data + data-quality panels.
- * A per-step {@link StepDialog} opens on top of this one to add or edit a single step.
+ * The recipe editor: an inline panel holding the whole build → preview → commit loop, shown in
+ * place of the read-only applied recipe while editing. The committed data + data-quality panels
+ * stay below it on the page. A per-step {@link StepDialog} opens on top to add or edit a single
+ * step.
  */
-function RecipeEditorDialog({
-  open,
+function RecipeEditor({
   title,
   outputNoun,
   stepsAvailable,
   recipe,
   preview,
+  analyze,
   commit,
+  previewStale,
   onClose,
   onAddStep,
   onEditStep,
@@ -303,13 +392,14 @@ function RecipeEditorDialog({
   onDownload,
   onImport,
 }: {
-  open: boolean;
   title: string;
   outputNoun: string;
   stepsAvailable: PipelineStep[];
   recipe: PipelineStepSpec[];
   preview: PreviewMutation;
+  analyze: AnalyzeMutation;
   commit: CommitMutation;
+  previewStale: boolean;
   onClose: () => void;
   onAddStep: () => void;
   onEditStep: (index: number) => void;
@@ -325,10 +415,10 @@ function RecipeEditorDialog({
     { severity: "success" | "warning" | "error"; message: string } | null
   >(null);
 
-  // Clear stale import feedback each time the dialog opens.
+  // Clear stale import feedback when the editor opens (mounts).
   useEffect(() => {
-    if (open) setImportFeedback(null);
-  }, [open]);
+    setImportFeedback(null);
+  }, []);
 
   // Parse an exported recipe file, keep only steps whose type GraFlex still offers (dropping
   // unknown ones with a warning), and replace the editor's recipe. GraFlex's Preview/Commit
@@ -375,9 +465,19 @@ function RecipeEditorDialog({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="md" scroll="paper">
-      <DialogTitle>Edit {title.toLowerCase()} recipe</DialogTitle>
-      <DialogContent dividers>
+    <Box
+      sx={{
+        borderRadius: 1,
+        border: "1px solid",
+        borderColor: "divider",
+        p: 2,
+        mb: 1,
+      }}
+    >
+      <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 2 }}>
+        Edit {title.toLowerCase()} recipe
+      </Typography>
+      <Box>
         {stepsAvailable.length === 0 && (
           <Alert severity="error" sx={{ mb: 2 }}>
             Failed to load steps.
@@ -421,7 +521,7 @@ function RecipeEditorDialog({
               <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
                 <Chip size="small" label={index + 1} />
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                  {spec.type}
+                  {stepDisplayName(spec.type)}
                 </Typography>
                 <Box sx={{ flexGrow: 1 }} />
                 <IconButton
@@ -468,9 +568,9 @@ function RecipeEditorDialog({
           <Button
             variant="outlined"
             onClick={onPreview}
-            disabled={preview.isPending}
+            disabled={preview.isPending || analyze.isPending}
           >
-            {preview.isPending ? "Previewing…" : "Preview"}
+            {preview.isPending || analyze.isPending ? "Previewing…" : "Preview"}
           </Button>
           <Button
             variant="outlined"
@@ -506,20 +606,60 @@ function RecipeEditorDialog({
           </Alert>
         )}
 
-        {preview.isError && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            Preview failed — check the step settings.
-          </Alert>
-        )}
         {commit.isError && (
           <Alert severity="error" sx={{ mb: 2 }}>
             Commit failed — check the step settings.
           </Alert>
         )}
 
-        {preview.data && <PreviewResult data={preview.data} outputNoun={outputNoun} />}
-      </DialogContent>
-      <DialogActions sx={{ px: 3, py: 2, flexWrap: "wrap", gap: 1 }}>
+        {/* Preview — the recipe's potential result: data quality first, then the first rows. */}
+        {(preview.isError || analyze.isError || preview.data || analyze.data) && (
+          <Box
+            sx={{
+              mb: 2,
+              p: 2,
+              borderRadius: 1,
+              border: "1px solid",
+              borderColor: "info.light",
+              borderLeft: "4px solid",
+              borderLeftColor: "info.main",
+              bgcolor: "action.hover",
+            }}
+          >
+            <Typography variant="h6" sx={{ color: "info.main", mb: 1 }}>
+              Preview
+            </Typography>
+            {(preview.isError || analyze.isError) && (
+              <Alert severity="error" sx={{ mb: 2 }}>
+                Preview failed — check the step settings.
+              </Alert>
+            )}
+            {previewStale && (
+              <Alert severity="warning" sx={{ mb: 2 }}>
+                The recipe changed since this preview ran — re-run Preview to see the current result.
+              </Alert>
+            )}
+            {analyze.data && (
+              <Box sx={{ mb: 2 }}>
+                <Typography variant="subtitle1" sx={{ color: "secondary.main", fontWeight: 600, mb: 1 }}>
+                  Data quality
+                </Typography>
+                <AnalyzeResult report={analyze.data} />
+              </Box>
+            )}
+            {preview.data && (
+              <Box>
+                <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
+                  First rows of the {outputNoun} result
+                </Typography>
+                <PreviewSample data={preview.data} />
+              </Box>
+            )}
+          </Box>
+        )}
+      </Box>
+      <Divider sx={{ my: 2 }} />
+      <Stack direction="row" spacing={1} sx={{ justifyContent: "flex-end", flexWrap: "wrap", gap: 1 }}>
         <Button color="inherit" onClick={onClose} disabled={commit.isPending}>
           Cancel
         </Button>
@@ -530,16 +670,16 @@ function RecipeEditorDialog({
         >
           {commit.isPending ? "Committing…" : "Commit"}
         </Button>
-      </DialogActions>
-    </Dialog>
+      </Stack>
+    </Box>
   );
 }
 
 /**
  * The applied (committed) recipe shown as a clear, numbered list, with buttons to edit the
  * recipe or download it as JSON. When nothing has been committed yet it shows an empty state
- * that invites building the first recipe. This is the stage's on-page view; editing happens in
- * {@link RecipeEditorDialog}.
+ * that invites building the first recipe. This is the stage's on-page read view; editing happens
+ * inline in {@link RecipeEditor}.
  */
 function AppliedRecipe({
   steps,
@@ -602,7 +742,7 @@ function AppliedRecipe({
               <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
                 <Chip size="small" label={index + 1} />
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                  {spec.type}
+                  {stepDisplayName(spec.type)}
                 </Typography>
               </Stack>
               {Object.keys(spec.config).length > 0 && (
@@ -647,65 +787,56 @@ function downloadRecipeJson(title: string, outputNoun: string, steps: PipelineSt
   URL.revokeObjectURL(url);
 }
 
-/** The per-step deltas + transformed sample a preview returns. */
-function PreviewResult({ data, outputNoun }: { data: PipelinePreview; outputNoun: string }) {
+/** The first rows of a preview's transformed sample (no per-step deltas). */
+function PreviewSample({ data }: { data: PipelinePreview }) {
   const sampleColumns = data.sample.length > 0 ? Object.keys(data.sample[0]) : [];
-  return (
-    <Box sx={{ mb: 2 }}>
-      <Typography variant="subtitle2" gutterBottom>
-        Preview — {data.rows_in} → {data.rows_out} rows (nothing written)
+  if (sampleColumns.length === 0) {
+    return (
+      <Typography variant="body2" sx={{ color: "text.secondary" }}>
+        No rows to show.
       </Typography>
-      <Table size="small" sx={{ mb: 2 }}>
+    );
+  }
+  return (
+    <Box sx={{ overflowX: "auto" }}>
+      <Table size="small">
         <TableHead>
           <TableRow>
-            <TableCell>Step</TableCell>
-            <TableCell align="right">Rows in</TableCell>
-            <TableCell align="right">Rows out</TableCell>
-            <TableCell>Columns added</TableCell>
-            <TableCell>Columns dropped</TableCell>
+            {sampleColumns.map((c) => (
+              <TableCell key={c}>{c}</TableCell>
+            ))}
           </TableRow>
         </TableHead>
         <TableBody>
-          {data.steps.map((outcome) => (
-            <TableRow key={outcome.position}>
-              <TableCell>
-                {outcome.position + 1}. {outcome.step_type}
-              </TableCell>
-              <TableCell align="right">{outcome.rows_in}</TableCell>
-              <TableCell align="right">{outcome.rows_out}</TableCell>
-              <TableCell>{outcome.columns_added.join(", ") || "—"}</TableCell>
-              <TableCell>{outcome.columns_dropped.join(", ") || "—"}</TableCell>
+          {data.sample.slice(0, 10).map((row, i) => (
+            <TableRow key={i}>
+              {sampleColumns.map((c) => (
+                <TableCell key={c}>{formatCell(row[c])}</TableCell>
+              ))}
             </TableRow>
           ))}
         </TableBody>
       </Table>
-      {sampleColumns.length > 0 && (
-        <>
-          <Typography variant="caption" sx={{ color: "text.secondary" }}>
-            Sample of the {outputNoun} result (first {data.sample.length} rows)
-          </Typography>
-          <Box sx={{ overflowX: "auto" }}>
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  {sampleColumns.map((c) => (
-                    <TableCell key={c}>{c}</TableCell>
-                  ))}
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {data.sample.slice(0, 10).map((row, i) => (
-                  <TableRow key={i}>
-                    {sampleColumns.map((c) => (
-                      <TableCell key={c}>{formatCell(row[c])}</TableCell>
-                    ))}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Box>
-        </>
-      )}
+    </Box>
+  );
+}
+
+/**
+ * The data-quality report for the potential (uncommitted) result of the current recipe.
+ * GraFlex ran the recipe in memory and analysed the result — nothing was written. Rendered
+ * with the same {@link SectionSummary} the committed EDA uses, so it reads consistently.
+ */
+function AnalyzeResult({ report }: { report: EdaReport }) {
+  return (
+    <Box>
+      <Typography variant="body2" sx={{ color: "text.secondary", mb: 1 }}>
+        {report.row_count} rows (nothing written)
+      </Typography>
+      <Stack spacing={1}>
+        {report.sections.map((section) => (
+          <SectionSummary key={section.title} section={section} />
+        ))}
+      </Stack>
     </Box>
   );
 }
@@ -819,10 +950,15 @@ function StepDialog({
         >
           {steps.map((s) => (
             <MenuItem key={s.name} value={s.name}>
-              {s.name}
+              {stepDisplayName(s.name)}
             </MenuItem>
           ))}
         </TextField>
+        {selected && stepDescription(selected) && (
+          <Typography variant="body2" sx={{ color: "text.secondary", mt: 1.5 }}>
+            {stepDescription(selected)}
+          </Typography>
+        )}
         {selected && (
           <SchemaFields schema={selectedSchema} value={config} onChange={setConfig} />
         )}
@@ -834,43 +970,6 @@ function StepDialog({
         </Button>
       </DialogActions>
     </Dialog>
-  );
-}
-
-/** One side of the before/after data-quality comparison. */
-function EdaPanel({
-  title,
-  query,
-  emptyNoun,
-}: {
-  title: string;
-  query: { data?: EdaReport; isLoading: boolean; isError: boolean };
-  emptyNoun: string;
-}) {
-  return (
-    <Card variant="outlined" sx={{ flex: 1 }}>
-      <CardContent>
-        <Typography variant="subtitle2" gutterBottom>
-          {title}
-        </Typography>
-        {query.isLoading && <CircularProgress size={20} />}
-        {query.isError && (
-          <Typography variant="body2" sx={{ color: "text.secondary" }}>
-            No {emptyNoun} version yet.
-          </Typography>
-        )}
-        {query.data && (
-          <Stack spacing={1} sx={{}}>
-            <Typography variant="caption" sx={{ color: "text.secondary" }}>
-              {query.data.row_count} rows
-            </Typography>
-            {query.data.sections.map((section) => (
-              <SectionSummary key={section.title} section={section} />
-            ))}
-          </Stack>
-        )}
-      </CardContent>
-    </Card>
   );
 }
 

@@ -81,7 +81,7 @@ export interface DatasetStats {
   measurementCount: number;
 }
 
-/** A pipeline step GraFlex offers (cleaning or feature engineering), with its param JSON Schema. */
+/** A pipeline step GraFlex offers (cleaning), with its param JSON Schema. */
 export interface PipelineStep {
   name: string;
   /** JSON Schema (draft 2020-12) of the step's config; the UI renders a form from it. */

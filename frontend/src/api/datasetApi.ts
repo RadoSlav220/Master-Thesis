@@ -81,6 +81,12 @@ export const datasetApi = {
     });
     return data;
   },
+  analyzeClean: async (id: string, steps: PipelineStepSpec[]): Promise<EdaReport> => {
+    const { data } = await apiClient.post<EdaReport>(`/datasets/${id}/clean/analyze`, {
+      steps,
+    });
+    return data;
+  },
   commitClean: async (
     id: string,
     steps: PipelineStepSpec[],
@@ -94,31 +100,6 @@ export const datasetApi = {
   },
   getCleaningRecipe: async (id: string): Promise<PipelineRecipe | null> => {
     const { data } = await apiClient.get<PipelineRecipe | null>(`/datasets/${id}/clean/recipe`);
-    return data ?? null;
-  },
-  listFeatureSteps: async (): Promise<PipelineStep[]> => {
-    const { data } = await apiClient.get<PipelineStep[]>("/datasets/feature/steps");
-    return data;
-  },
-  previewFeatures: async (id: string, steps: PipelineStepSpec[]): Promise<PipelinePreview> => {
-    const { data } = await apiClient.post<PipelinePreview>(`/datasets/${id}/features/preview`, {
-      steps,
-    });
-    return data;
-  },
-  commitFeatures: async (
-    id: string,
-    steps: PipelineStepSpec[],
-    configName?: string,
-  ): Promise<PipelineResult> => {
-    const { data } = await apiClient.post<PipelineResult>(`/datasets/${id}/features`, {
-      config: { steps },
-      configName: configName || null,
-    });
-    return data;
-  },
-  getFeatureRecipe: async (id: string): Promise<PipelineRecipe | null> => {
-    const { data } = await apiClient.get<PipelineRecipe | null>(`/datasets/${id}/features/recipe`);
     return data ?? null;
   },
   runEda: async (id: string, version: DatasetVersion): Promise<EdaReport> => {

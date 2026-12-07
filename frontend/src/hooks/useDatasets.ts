@@ -92,6 +92,13 @@ export function usePreviewClean(id: string) {
   });
 }
 
+/** Analyze a cleaning recipe (writes nothing); returns an EDA report of the potential result. */
+export function useAnalyzeClean(id: string) {
+  return useMutation({
+    mutationFn: (steps: PipelineStepSpec[]) => datasetApi.analyzeClean(id, steps),
+  });
+}
+
 /** Commit a cleaning recipe; invalidates the dataset's queries so stats/EDA refresh. */
 export function useCommitClean(id: string) {
   const qc = useQueryClient();
@@ -107,38 +114,6 @@ export function useCleaningRecipe(id: string | null) {
   return useQuery({
     queryKey: [...KEY, id, "clean-recipe"],
     queryFn: () => datasetApi.getCleaningRecipe(id as string),
-    enabled: !!id,
-    retry: false,
-  });
-}
-
-/** The feature-engineering steps GraFlex offers (global; drives the step dialog). */
-export function useFeatureSteps() {
-  return useQuery({ queryKey: ["feature-steps"], queryFn: datasetApi.listFeatureSteps });
-}
-
-/** Preview a feature recipe (writes nothing); returns a sample + per-step deltas. */
-export function usePreviewFeatures(id: string) {
-  return useMutation({
-    mutationFn: (steps: PipelineStepSpec[]) => datasetApi.previewFeatures(id, steps),
-  });
-}
-
-/** Commit a feature recipe; invalidates the dataset's queries so measurements/EDA refresh. */
-export function useCommitFeatures(id: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (vars: { steps: PipelineStepSpec[]; configName?: string }) =>
-      datasetApi.commitFeatures(id, vars.steps, vars.configName),
-    onSuccess: () => qc.invalidateQueries({ queryKey: [...KEY, id] }),
-  });
-}
-
-/** The feature recipe last committed for a dataset (its applied steps), or null if none. */
-export function useFeatureRecipe(id: string | null) {
-  return useQuery({
-    queryKey: [...KEY, id, "feature-recipe"],
-    queryFn: () => datasetApi.getFeatureRecipe(id as string),
     enabled: !!id,
     retry: false,
   });

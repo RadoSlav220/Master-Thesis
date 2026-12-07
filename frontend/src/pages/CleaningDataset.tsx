@@ -1,4 +1,4 @@
-import { Alert, Button, CircularProgress, Stack, Typography } from "@mui/material";
+import { Alert, Button, CircularProgress, Stack } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { useNavigate, useParams } from "react-router-dom";
 import PageHeader from "../components/common/PageHeader";
@@ -19,10 +19,10 @@ export default function CleaningDataset() {
 
   return (
     <>
-      <PageHeader title="Cleaning" />
+      <PageHeader title={dataset.data ? `Cleaning - ${dataset.data.name}` : "Cleaning"} />
       <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
         <Button startIcon={<ArrowBackIcon />} onClick={() => navigate("/cleaning")}>
-          Back to cleaning
+          Back
         </Button>
       </Stack>
 
@@ -31,10 +31,6 @@ export default function CleaningDataset() {
 
       {dataset.data && (
         <Stack spacing={3} sx={{}}>
-          <Typography variant="h5" sx={{}}>
-            {dataset.data.name}
-          </Typography>
-
           {!isStation && (
             <Alert severity="info">
               This dataset has no station measurements to process.
