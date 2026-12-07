@@ -166,6 +166,16 @@ public class DatasetService {
     }
 
     /**
+     * Analyzes a cleaning recipe against a dataset's measurement data: GraFlex applies the
+     * steps in memory and runs a data-quality (EDA) report over the result, writing nothing.
+     * Lets the UI show the potential cleaned data's quality before {@link #commitClean}.
+     */
+    public GraFlexEdaReport analyzeClean(UUID datasetId, Object config) {
+        DatasetProvenance.UploadProvenance provenance = graflexProvenance(findEntity(datasetId));
+        return graFlexClient.analyzeClean(provenance.graflexMeasurementEntity(), config);
+    }
+
+    /**
      * Commits a cleaning recipe for a dataset: GraFlex writes the cleaned version (and saves
      * the recipe when {@code configName} is given). The raw version is left untouched.
      */

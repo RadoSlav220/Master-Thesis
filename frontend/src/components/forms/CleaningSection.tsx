@@ -1,4 +1,4 @@
-import { useCleaningRecipe, useCleaningSteps, useCommitClean, usePreviewClean } from "../../hooks/useDatasets";
+import { useAnalyzeClean, useCleaningRecipe, useCleaningSteps, useCommitClean, usePreviewClean } from "../../hooks/useDatasets";
 import StageSection from "./StageSection";
 
 interface CleaningSectionProps {
@@ -22,6 +22,7 @@ export default function CleaningSection({ datasetId }: CleaningSectionProps) {
       stepsQuery={useCleaningSteps()}
       recipeQuery={useCleaningRecipe(datasetId)}
       preview={usePreviewClean(datasetId)}
+      analyze={useAnalyzeClean(datasetId)}
       commit={useCommitClean(datasetId)}
     />
   );

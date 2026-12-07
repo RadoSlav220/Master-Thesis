@@ -93,6 +93,14 @@ public class DatasetController {
         return datasetService.previewClean(id, config);
     }
 
+    /** Analyzes a cleaning recipe (writes nothing): EDA on the potential cleaned result. */
+    @PostMapping("/{id}/clean/analyze")
+    public GraFlexEdaReport analyzeClean(
+            @PathVariable UUID id,
+            @RequestBody Map<String, Object> config) {
+        return datasetService.analyzeClean(id, config);
+    }
+
     /** Commits a cleaning recipe: writes the cleaned version (and optionally saves the recipe). */
     @PostMapping("/{id}/clean")
     public GraFlexPipelineResult clean(

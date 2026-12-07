@@ -192,6 +192,19 @@ public class GraFlexClient {
     }
 
     /**
+     * Analyzes a cleaning recipe against a measurement entity's raw version: GraFlex applies
+     * the steps in memory and runs a data-quality (EDA) report over the result, writing
+     * nothing. Lets the platform show the potential cleaned data's quality before committing.
+     *
+     * @param measurementEntity the GraFlex measurement entity to analyse
+     * @param config            the cleaning config ({@code {steps: [...]}}) as sent to GraFlex
+     */
+    public GraFlexEdaReport analyzeClean(String measurementEntity, Object config) {
+        String uri = serviceUrl + "/entities/" + measurementEntity + "/clean/analyze?project_id=default";
+        return postJson(uri, Map.of("config", config), GraFlexEdaReport.class);
+    }
+
+    /**
      * Commits a cleaning recipe: GraFlex writes the {@code __cleaned} version and, when
      * {@code configName} is given, saves the recipe as a reusable config. The raw version is
      * left untouched.
