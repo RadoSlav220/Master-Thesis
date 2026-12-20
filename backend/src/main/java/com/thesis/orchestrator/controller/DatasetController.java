@@ -1,15 +1,13 @@
 package com.thesis.orchestrator.controller;
 
-import com.thesis.orchestrator.dto.CleanCommitRequest;
 import com.thesis.orchestrator.dto.DatasetDownload;
 import com.thesis.orchestrator.dto.DatasetRequest;
 import com.thesis.orchestrator.dto.DatasetResponse;
 import com.thesis.orchestrator.dto.DatasetStatsResponse;
 import com.thesis.orchestrator.dto.DatasetUpdateRequest;
+import com.thesis.orchestrator.dto.FeaturePreviewRequest;
 import com.thesis.orchestrator.dto.GraFlexEdaReport;
 import com.thesis.orchestrator.dto.GraFlexPipelinePreview;
-import com.thesis.orchestrator.dto.GraFlexPipelineRecipe;
-import com.thesis.orchestrator.dto.GraFlexPipelineResult;
 import com.thesis.orchestrator.dto.GraFlexPipelineStep;
 import com.thesis.orchestrator.dto.MeasurementResponse;
 import com.thesis.orchestrator.dto.StationResponse;
@@ -85,7 +83,10 @@ public class DatasetController {
         return datasetService.listCleaningSteps();
     }
 
-    /** Previews a cleaning recipe (writes nothing): returns a sample + per-step deltas. */
+    /**
+     * Previews a cleaning recipe against this (reference) dataset, writing nothing: a sample,
+     * per-step deltas, and warnings for steps naming columns the dataset lacks.
+     */
     @PostMapping("/{id}/clean/preview")
     public GraFlexPipelinePreview previewClean(
             @PathVariable UUID id,
@@ -93,26 +94,12 @@ public class DatasetController {
         return datasetService.previewClean(id, config);
     }
 
-    /** Analyzes a cleaning recipe (writes nothing): EDA on the potential cleaned result. */
+    /** Analyzes a cleaning recipe against this (reference) dataset, writing nothing: EDA on the result. */
     @PostMapping("/{id}/clean/analyze")
     public GraFlexEdaReport analyzeClean(
             @PathVariable UUID id,
             @RequestBody Map<String, Object> config) {
         return datasetService.analyzeClean(id, config);
-    }
-
-    /** Commits a cleaning recipe: writes the cleaned version (and optionally saves the recipe). */
-    @PostMapping("/{id}/clean")
-    public GraFlexPipelineResult clean(
-            @PathVariable UUID id,
-            @RequestBody CleanCommitRequest request) {
-        return datasetService.commitClean(id, request.config(), request.configName());
-    }
-
-    /** Returns the cleaning recipe last committed for the dataset, or {@code null} if none. */
-    @GetMapping("/{id}/clean/recipe")
-    public GraFlexPipelineRecipe cleaningRecipe(@PathVariable UUID id) {
-        return datasetService.getCleaningRecipe(id);
     }
 
     /** Lists the feature-engineering steps GraFlex offers (global; drives the step dialog). */
@@ -121,26 +108,15 @@ public class DatasetController {
         return datasetService.listFeatureSteps();
     }
 
-    /** Previews a feature recipe (writes nothing): returns a sample + per-step deltas. */
+    /**
+     * Previews a feature recipe against this (reference) dataset, writing nothing. With a
+     * {@code cleaningRecipe} the raw data is cleaned by that saved recipe in memory first.
+     */
     @PostMapping("/{id}/features/preview")
     public GraFlexPipelinePreview previewFeatures(
             @PathVariable UUID id,
-            @RequestBody Map<String, Object> config) {
-        return datasetService.previewFeatures(id, config);
-    }
-
-    /** Commits a feature recipe: writes the features version (and optionally saves the recipe). */
-    @PostMapping("/{id}/features")
-    public GraFlexPipelineResult features(
-            @PathVariable UUID id,
-            @RequestBody CleanCommitRequest request) {
-        return datasetService.commitFeatures(id, request.config(), request.configName());
-    }
-
-    /** Returns the feature recipe last committed for the dataset, or {@code null} if none. */
-    @GetMapping("/{id}/features/recipe")
-    public GraFlexPipelineRecipe featureRecipe(@PathVariable UUID id) {
-        return datasetService.getFeatureRecipe(id);
+            @RequestBody FeaturePreviewRequest request) {
+        return datasetService.previewFeatures(id, request.config(), request.cleaningRecipe());
     }
 
     /** Runs a read-only EDA (data-quality) report against the {@code raw} or {@code cleaned} version. */

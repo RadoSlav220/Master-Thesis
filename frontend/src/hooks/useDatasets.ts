@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { datasetApi } from "../api/datasetApi";
 import type {
+  RecipeRef,
   CreateDatasetRequest,
   DatasetVersion,
   PipelineStepSpec,
@@ -90,37 +91,34 @@ export function useFeatureSteps() {
   return useQuery({ queryKey: ["feature-steps"], queryFn: datasetApi.listFeatureSteps });
 }
 
-/** Preview a cleaning recipe (writes nothing); returns a sample + per-step deltas. */
-export function usePreviewClean(id: string) {
+/**
+ * Preview a cleaning recipe against a reference dataset (writes nothing); returns a sample,
+ * per-step deltas, and column warnings. The dataset is a mutation variable because the
+ * recipe editor lets the user switch reference datasets.
+ */
+export function usePreviewClean() {
   return useMutation({
-    mutationFn: (steps: PipelineStepSpec[]) => datasetApi.previewClean(id, steps),
+    mutationFn: (vars: { datasetId: string; steps: PipelineStepSpec[] }) =>
+      datasetApi.previewClean(vars.datasetId, vars.steps),
   });
 }
 
-/** Analyze a cleaning recipe (writes nothing); returns an EDA report of the potential result. */
-export function useAnalyzeClean(id: string) {
+/** Analyze a cleaning recipe against a reference dataset (writes nothing): EDA of the result. */
+export function useAnalyzeClean() {
   return useMutation({
-    mutationFn: (steps: PipelineStepSpec[]) => datasetApi.analyzeClean(id, steps),
+    mutationFn: (vars: { datasetId: string; steps: PipelineStepSpec[] }) =>
+      datasetApi.analyzeClean(vars.datasetId, vars.steps),
   });
 }
 
-/** Commit a cleaning recipe; invalidates the dataset's queries so stats/EDA refresh. */
-export function useCommitClean(id: string) {
-  const qc = useQueryClient();
+/**
+ * Preview a feature recipe against a reference dataset (writes nothing). With a
+ * `cleaningRecipe` the raw data is cleaned by that saved recipe in memory first.
+ */
+export function usePreviewFeatures() {
   return useMutation({
-    mutationFn: (vars: { steps: PipelineStepSpec[]; configName?: string }) =>
-      datasetApi.commitClean(id, vars.steps, vars.configName),
-    onSuccess: () => qc.invalidateQueries({ queryKey: [...KEY, id] }),
-  });
-}
-
-/** The cleaning recipe last committed for a dataset (its applied steps), or null if none. */
-export function useCleaningRecipe(id: string | null) {
-  return useQuery({
-    queryKey: [...KEY, id, "clean-recipe"],
-    queryFn: () => datasetApi.getCleaningRecipe(id as string),
-    enabled: !!id,
-    retry: false,
+    mutationFn: (vars: { datasetId: string; steps: PipelineStepSpec[]; cleaningRecipe: RecipeRef | null }) =>
+      datasetApi.previewFeatures(vars.datasetId, vars.steps, vars.cleaningRecipe),
   });
 }
 
