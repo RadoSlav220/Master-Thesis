@@ -114,31 +114,46 @@ export interface PipelinePreview {
   columns_out: string[];
   sample: Record<string, unknown>[];
   steps: StepOutcome[];
+  /** Steps naming columns the dataset lacks. */
+  warnings?: ColumnWarning[] | null;
+  /** On a features preview chained after a saved cleaning recipe: which version ran, and its row counts. */
+  cleaning?: { name: string; version: number; rows_in: number; rows_out: number } | null;
 }
 
-/** The result of committing a pipeline-stage recipe (writes the output version). */
-export interface PipelineResult {
-  entity: string;
+/** A recipe step that names columns the reference dataset lacks (GraFlex would skip them). */
+export interface ColumnWarning {
+  position: number;
+  step_type: string;
+  missing_columns: string[];
+}
+
+/** A pipeline stage with a reusable recipe library. */
+export type RecipeStage = "cleaning" | "features";
+
+/** A saved recipe by name and version (`"latest"` or a number, as a string). */
+export interface RecipeRef {
+  name: string;
   version: string;
-  write: Record<string, unknown>;
-  steps: StepOutcome[];
-  saved_config: string | null;
 }
 
 /**
- * The recipe last committed for a dataset's measurement entity, read back so the applied
- * steps stay visible after a reload. `config` is GraFlex's stored config body (snake_case):
- * its ordered `steps` plus the source/target versions.
+ * One version of a reusable stage recipe (cleaning or features) from GraFlex's library. Recipes belong to no
+ * dataset; a dataset is only picked to preview one. `config` is GraFlex's stored config body
+ * (snake_case): its ordered `steps` plus the source/target versions. `created` is set only on
+ * a save response — whether that save wrote a new version.
  */
-export interface PipelineRecipe {
-  entity: string;
+export interface Recipe {
   name: string;
-  config?: {
+  version: number;
+  digest: string;
+  created_at: string | null;
+  config: {
     steps?: PipelineStepSpec[];
     source_version?: DatasetVersion;
     target_version?: DatasetVersion;
     sort_before_running?: boolean;
   };
+  created?: boolean;
 }
 
 /** One section of an EDA (data-quality) report. */
@@ -155,50 +170,103 @@ export interface EdaReport {
   version: string;
   row_count: number;
   sections: EdaSection[];
+  /** Steps naming columns the dataset lacks (set when analysing an unsaved cleaning recipe). */
+  warnings?: ColumnWarning[] | null;
 }
 
 export type DatasetVersion = "raw" | "cleaned" | "features";
 
+/** A JSON Schema object as Pydantic emits it (the subset the UI reads). */
+export type JsonSchema = Record<string, unknown> & {
+  properties?: Record<string, Record<string, unknown>>;
+  required?: string[];
+  $defs?: Record<string, JsonSchema>;
+};
+
+/** One registered training component (graph layer, head, optimiser, ...) and its options schema. */
+export interface TrainingComponent {
+  name: string;
+  schema: JsonSchema;
+}
+
 /**
- * A node in a pipeline DAG:
- * - `source` — a cleaned dataset, a starting point;
- * - `step` — one GraFlex feature-engineering step applied to its input;
- * - `merge` — combines two or more upstream nodes into one (a join of datasets/states).
- * `position` is the canvas coordinate; `data` carries the node-kind-specific payload.
+ * Where a training config names a registered component: in `model`'s `field` (or on the model
+ * itself when `field` is null) the component's name sits under `kind_key`, its options under
+ * `config_key`; `many` marks a list of them.
  */
-export interface PipelineNode {
+export interface ComponentField {
+  model: string;
+  field: string | null;
+  registry: string;
+  kind_key: string;
+  config_key: string;
+  many: boolean;
+}
+
+/** Everything GraFlex says a training config can hold (`GET /training/schema`). */
+export interface TrainingSchema {
+  training_schema: JsonSchema;
+  split_schema: JsonSchema;
+  /** Block kind (`data`, `graph`, ...) → its model name in `training_schema.$defs`. */
+  block_models: Record<string, string>;
+  components: Record<string, TrainingComponent[]>;
+  component_fields: ComponentField[];
+  /** Block fields that name another block (`input`, `inputs`, `source`, ...). */
+  block_references: string[];
+}
+
+/** The outcome of validating a training config (`POST /training/validate`); nothing runs. */
+export interface TrainingValidation {
+  valid: boolean;
+  errors: { loc: string; message: string }[];
+  warnings: string[];
+}
+
+/**
+ * One input of a pipeline: a dataset with the cleaning and feature recipes applied to it (by
+ * name, version pinned or `latest`). Training `data`/`points` blocks read an input. It is
+ * labelled by its dataset (see `inputLabel`), so it carries no name of its own.
+ */
+export interface PipelineInput {
   id: string;
-  kind: "source" | "step" | "merge";
-  position: { x: number; y: number };
-  data: {
-    /** Source node: the dataset this node reads from, and a display label. */
-    datasetId?: string;
-    label?: string;
-    /** Step node: the GraFlex feature-step type and its filled-in params. */
-    stepType?: string;
-    config?: Record<string, unknown>;
-  };
+  datasetId: string | null;
+  cleaning: RecipeRef | null;
+  features: RecipeRef | null;
 }
 
-/** A directed edge in a pipeline DAG: data flows from `source` node to `target` node. */
-export interface PipelineEdge {
+/**
+ * One GraFlex training block. `config` is the block's own GraFlex config (`name` and every
+ * field except `kind`); a `data`/`points` block's dataset tables are not stored — `input`
+ * names the pipeline input they are filled in from.
+ */
+export interface TrainingBlock {
   id: string;
-  source: string;
-  target: string;
+  kind: string;
+  input?: string | null;
+  config: Record<string, unknown>;
 }
 
-/** The whole pipeline DAG: nodes plus the edges connecting them. */
-export interface PipelineGraph {
-  nodes: PipelineNode[];
-  edges: PipelineEdge[];
+/**
+ * What a pipeline stores (opaque to the backend): its inputs and the training stage modelled
+ * over them — the block network, model and optimisation settings, the split, and where each
+ * block sits on the canvas. The training stage is modelled and validated, not executed yet.
+ */
+export interface PipelineSpec {
+  kind: "pipeline/v2";
+  inputs: PipelineInput[];
+  network: { blocks: TrainingBlock[]; model: Record<string, unknown> };
+  optimisation: Record<string, unknown>;
+  split: Record<string, unknown>;
+  layout: Record<string, { x: number; y: number }>;
 }
 
-/** A feature-engineering pipeline (a saved DAG authored on the Pipelines canvas). */
+/** A pipeline: named inputs (dataset + recipes) and a modelled training stage. */
 export interface Pipeline {
   id: string;
   name: string;
   description: string | null;
-  graph: PipelineGraph | null;
+  /** The stored spec; `null` (or an older shape) for a pipeline with nothing saved yet. */
+  graph: PipelineSpec | Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string | null;
 }
@@ -206,13 +274,13 @@ export interface Pipeline {
 export interface CreatePipelineRequest {
   name: string;
   description?: string;
-  graph?: PipelineGraph;
+  graph?: PipelineSpec;
 }
 
 export interface UpdatePipelineRequest {
   name: string;
   description?: string;
-  graph?: PipelineGraph;
+  graph?: PipelineSpec;
 }
 
 /** Minimal GeoJSON types (subset of the spec we render). */

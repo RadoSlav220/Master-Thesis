@@ -12,8 +12,6 @@ import com.thesis.orchestrator.dto.DatasetStatsResponse;
 import com.thesis.orchestrator.dto.DatasetUpdateRequest;
 import com.thesis.orchestrator.dto.GraFlexEdaReport;
 import com.thesis.orchestrator.dto.GraFlexPipelinePreview;
-import com.thesis.orchestrator.dto.GraFlexPipelineRecipe;
-import com.thesis.orchestrator.dto.GraFlexPipelineResult;
 import com.thesis.orchestrator.dto.GraFlexPipelineStep;
 import com.thesis.orchestrator.dto.GraFlexStats;
 import com.thesis.orchestrator.dto.GraFlexUploadResponse;
@@ -157,8 +155,8 @@ public class DatasetService {
 
     /**
      * Previews a cleaning recipe against a dataset's measurement data: GraFlex applies the
-     * steps in memory and returns a sample + per-step deltas, writing nothing. Only
-     * {@link #commitClean} writes the cleaned version.
+     * steps in memory and returns a sample + per-step deltas + column warnings, writing
+     * nothing. The dataset is only a reference for authoring a reusable recipe.
      */
     public GraFlexPipelinePreview previewClean(UUID datasetId, Object config) {
         DatasetProvenance.UploadProvenance provenance = graflexProvenance(findEntity(datasetId));
@@ -168,29 +166,11 @@ public class DatasetService {
     /**
      * Analyzes a cleaning recipe against a dataset's measurement data: GraFlex applies the
      * steps in memory and runs a data-quality (EDA) report over the result, writing nothing.
-     * Lets the UI show the potential cleaned data's quality before {@link #commitClean}.
+     * Lets the UI show the potential cleaned data's quality while authoring a recipe.
      */
     public GraFlexEdaReport analyzeClean(UUID datasetId, Object config) {
         DatasetProvenance.UploadProvenance provenance = graflexProvenance(findEntity(datasetId));
         return graFlexClient.analyzeClean(provenance.graflexMeasurementEntity(), config);
-    }
-
-    /**
-     * Commits a cleaning recipe for a dataset: GraFlex writes the cleaned version (and saves
-     * the recipe when {@code configName} is given). The raw version is left untouched.
-     */
-    public GraFlexPipelineResult commitClean(UUID datasetId, Object config, String configName) {
-        DatasetProvenance.UploadProvenance provenance = graflexProvenance(findEntity(datasetId));
-        return graFlexClient.clean(provenance.graflexMeasurementEntity(), config, configName);
-    }
-
-    /**
-     * Returns the cleaning recipe last committed for a dataset (its ordered steps), or
-     * {@code null} if none has been committed yet. Drives the "applied cleaning steps" view.
-     */
-    public GraFlexPipelineRecipe getCleaningRecipe(UUID datasetId) {
-        DatasetProvenance.UploadProvenance provenance = graflexProvenance(findEntity(datasetId));
-        return graFlexClient.getCleaningRecipe(provenance.graflexMeasurementEntity());
     }
 
     /** Lists the feature-engineering steps GraFlex offers (global; not dataset-specific). */
@@ -199,31 +179,13 @@ public class DatasetService {
     }
 
     /**
-     * Previews a feature recipe against a dataset's cleaned measurement data: GraFlex applies
-     * the steps in memory and returns a sample + per-step deltas, writing nothing. Only
-     * {@link #commitFeatures} writes the features version.
+     * Previews a feature recipe against a dataset, writing nothing. With a
+     * {@code cleaningRecipe} ({@code {name, version}}) GraFlex cleans the raw data with that
+     * saved recipe in memory first, so no cleaned version needs to exist.
      */
-    public GraFlexPipelinePreview previewFeatures(UUID datasetId, Object config) {
+    public GraFlexPipelinePreview previewFeatures(UUID datasetId, Object config, Object cleaningRecipe) {
         DatasetProvenance.UploadProvenance provenance = graflexProvenance(findEntity(datasetId));
-        return graFlexClient.previewFeatures(provenance.graflexMeasurementEntity(), config);
-    }
-
-    /**
-     * Commits a feature recipe for a dataset: GraFlex writes the features version (and saves
-     * the recipe when {@code configName} is given). The cleaned version is left untouched.
-     */
-    public GraFlexPipelineResult commitFeatures(UUID datasetId, Object config, String configName) {
-        DatasetProvenance.UploadProvenance provenance = graflexProvenance(findEntity(datasetId));
-        return graFlexClient.buildFeatures(provenance.graflexMeasurementEntity(), config, configName);
-    }
-
-    /**
-     * Returns the feature recipe last committed for a dataset (its ordered steps), or
-     * {@code null} if none has been committed yet. Drives the "applied feature steps" view.
-     */
-    public GraFlexPipelineRecipe getFeatureRecipe(UUID datasetId) {
-        DatasetProvenance.UploadProvenance provenance = graflexProvenance(findEntity(datasetId));
-        return graFlexClient.getFeatureRecipe(provenance.graflexMeasurementEntity());
+        return graFlexClient.previewFeatures(provenance.graflexMeasurementEntity(), config, cleaningRecipe);
     }
 
     /**

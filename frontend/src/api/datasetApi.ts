@@ -7,10 +7,9 @@ import type {
   EdaReport,
   Measurement,
   PipelinePreview,
-  PipelineRecipe,
-  PipelineResult,
   PipelineStep,
   PipelineStepSpec,
+  RecipeRef,
   Station,
   StationMeasurementRenames,
   StationUploadMapping,
@@ -91,20 +90,17 @@ export const datasetApi = {
     });
     return data;
   },
-  commitClean: async (
+  /** Preview a feature recipe; with `cleaningRecipe` the raw data is cleaned by that saved recipe in memory first. */
+  previewFeatures: async (
     id: string,
     steps: PipelineStepSpec[],
-    configName?: string,
-  ): Promise<PipelineResult> => {
-    const { data } = await apiClient.post<PipelineResult>(`/datasets/${id}/clean`, {
+    cleaningRecipe: RecipeRef | null,
+  ): Promise<PipelinePreview> => {
+    const { data } = await apiClient.post<PipelinePreview>(`/datasets/${id}/features/preview`, {
       config: { steps },
-      configName: configName || null,
+      cleaningRecipe,
     });
     return data;
-  },
-  getCleaningRecipe: async (id: string): Promise<PipelineRecipe | null> => {
-    const { data } = await apiClient.get<PipelineRecipe | null>(`/datasets/${id}/clean/recipe`);
-    return data ?? null;
   },
   runEda: async (id: string, version: DatasetVersion): Promise<EdaReport> => {
     const { data } = await apiClient.get<EdaReport>(`/datasets/${id}/eda`, {

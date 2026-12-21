@@ -15,10 +15,12 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * A feature-engineering pipeline authored on the Pipelines canvas: a directed acyclic graph of
- * source (cleaned dataset) nodes and feature-step nodes connected by edges. The whole graph is
- * stored as an opaque JSON blob — its shape is owned by the frontend ({@code {nodes, edges}}) —
- * because the orchestrator only persists and serves it; GraFlex has no multi-node pipeline object.
+ * A pipeline authored on the Pipelines tab: its named inputs (each a dataset with the cleaning
+ * and feature recipes, by {@code name@version}, applied to it) and the training stage modelled
+ * over them (GraFlex training blocks, optimisation, split). The training stage is modelled and
+ * validated only — not executed yet. The whole spec is stored as an opaque JSON blob, owned by
+ * the frontend, because the orchestrator only persists and serves it; the recipes it points to
+ * live in GraFlex's registry.
  */
 @Entity
 @Table(name = "pipelines")
@@ -39,7 +41,7 @@ public class Pipeline {
     @Column(columnDefinition = "text")
     private String description;
 
-    /** The DAG as JSON ({@code {nodes, edges}}); opaque to the backend, owned by the frontend. */
+    /** The pipeline spec as JSON (inputs + training stage); opaque to the backend, owned by the frontend. */
     @Column(columnDefinition = "text")
     private String graph;
 

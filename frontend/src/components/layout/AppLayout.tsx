@@ -13,6 +13,7 @@ import {
 import DashboardIcon from "@mui/icons-material/Dashboard";
 import StorageIcon from "@mui/icons-material/Storage";
 import CleaningServicesIcon from "@mui/icons-material/CleaningServices";
+import TuneIcon from "@mui/icons-material/Tune";
 import AccountTreeIcon from "@mui/icons-material/AccountTree";
 import { NavLink, Outlet } from "react-router-dom";
 import type { ReactNode } from "react";
@@ -23,6 +24,7 @@ const NAV: { label: string; to: string; icon: ReactNode }[] = [
   { label: "Dashboard", to: "/", icon: <DashboardIcon /> },
   { label: "Datasets", to: "/datasets", icon: <StorageIcon /> },
   { label: "Cleaning", to: "/cleaning", icon: <CleaningServicesIcon /> },
+  { label: "Features", to: "/features", icon: <TuneIcon /> },
   { label: "Pipelines", to: "/pipelines", icon: <AccountTreeIcon /> },
 ];
 
