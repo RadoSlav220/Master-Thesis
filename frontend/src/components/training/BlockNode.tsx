@@ -1,4 +1,6 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
+import NodeActions from "./NodeActions";
+import { blockRole } from "./spec";
 import { Box, Chip, Stack, Typography } from "@mui/material";
 import { formatCell } from "../recipe/format";
 
@@ -11,35 +13,26 @@ export interface BlockNodeData {
   /** A few set fields, shown as chips. */
   summary: [string, unknown][];
   flagged: boolean;
+  /** Required settings still empty (shown in red until filled). */
+  missing: string[];
+  /** Open the add-block menu from this node (wired by the editor). */
+  onAdd?: (nodeId: string) => void;
+  /** Delete this node (wired by the editor). */
+  onDelete?: (nodeId: string) => void;
   [key: string]: unknown;
 }
 
-/** Colour per block role: entering nodes, processing them, reading predictions out. */
-const ROLE: Record<string, { label: string; color: string }> = {
-  data: { label: "Input", color: "#0277bd" },
-  points: { label: "Input", color: "#0277bd" },
-  union: { label: "Combine", color: "#6a1b9a" },
-  project: { label: "Process", color: "#2e7d32" },
-  select: { label: "Process", color: "#2e7d32" },
-  graph: { label: "Process", color: "#2e7d32" },
-  time: { label: "Process", color: "#2e7d32" },
-  view: { label: "Output", color: "#e65100" },
-  dataview: { label: "Output", color: "#e65100" },
-  head: { label: "Output", color: "#e65100" },
-  loss: { label: "Objective", color: "#c62828" },
-};
-
 /** One GraFlex training block on the canvas: kind, name, order, and a few of its settings. */
-export default function BlockNode({ data, selected }: NodeProps) {
+export default function BlockNode({ id, data, selected }: NodeProps) {
   const d = data as BlockNodeData;
-  const role = ROLE[d.kind] ?? { label: "Block", color: "#455a64" };
+  const role = blockRole(d.kind);
   return (
-    <Box sx={{ width: 210 }}>
+    <Box className="pipeline-node" sx={{ width: 210, position: "relative" }}>
       <Box
         sx={{
           borderRadius: 2,
           border: "1.5px solid",
-          borderColor: d.flagged ? "error.main" : selected ? role.color : "divider",
+          borderColor: d.flagged ? "error.main" : selected ? role.color : d.missing.length ? "error.light" : "divider",
           bgcolor: "#fff",
           boxShadow: selected ? `0 0 0 3px ${role.color}33` : "0 2px 8px rgba(0,0,0,0.10)",
           overflow: "hidden",
@@ -59,12 +52,17 @@ export default function BlockNode({ data, selected }: NodeProps) {
           </Typography>
         </Box>
         <Box sx={{ px: 1.5, py: 1, minHeight: 26 }}>
+          {d.missing.length > 0 && (
+            <Typography variant="caption" sx={{ display: "block", color: "error.main", fontWeight: 600 }}>
+              needs: {d.missing.join(", ")}
+            </Typography>
+          )}
           {d.inputLabel !== undefined && (
             <Typography variant="caption" sx={{ display: "block", color: d.inputLabel ? "text.primary" : "error.main" }}>
               {d.inputLabel ? `reads “${d.inputLabel}”` : "no input chosen"}
             </Typography>
           )}
-          {d.summary.length === 0 && d.inputLabel === undefined ? (
+          {d.summary.length === 0 && d.inputLabel === undefined && d.missing.length === 0 ? (
             <Typography variant="caption" sx={{ color: "text.secondary" }}>
               Defaults
             </Typography>
@@ -77,8 +75,10 @@ export default function BlockNode({ data, selected }: NodeProps) {
           )}
         </Box>
       </Box>
-      <Handle type="target" position={Position.Left} style={{ background: "#90a4ae", width: 9, height: 9 }} />
-      <Handle type="source" position={Position.Right} style={{ background: role.color, width: 9, height: 9 }} />
+      {/* Invisible anchors the arrows attach to; links are set via "+" and the side panel. */}
+      <Handle type="target" position={Position.Left} isConnectable={false} style={{ opacity: 0, pointerEvents: "none" }} />
+      <Handle type="source" position={Position.Right} isConnectable={false} style={{ opacity: 0, pointerEvents: "none" }} />
+      <NodeActions nodeId={id} addLabel="Add a block after this one" deleteLabel="Delete block" onAdd={d.onAdd} onDelete={d.onDelete} />
     </Box>
   );
 }

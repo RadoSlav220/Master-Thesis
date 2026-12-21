@@ -15,7 +15,7 @@ export function downloadRecipeJson(name: string, stage: string, steps: PipelineS
   URL.revokeObjectURL(url);
 }
 
-export type ImportResult =
+type ImportResult =
   | { ok: true; steps: PipelineStepSpec[]; dropped: string[] }
   | { ok: false; message: string };
 

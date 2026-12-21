@@ -83,10 +83,10 @@ export default function Pipelines() {
                   </TableCell>
                   <TableCell>{p.description ?? "—"}</TableCell>
                   <TableCell align="right">
-                    <Chip size="small" label={parseSpec(p.graph).spec.inputs.length} variant="outlined" />
+                    <Chip size="small" label={parseSpec(p.graph).inputs.length} variant="outlined" />
                   </TableCell>
                   <TableCell align="right">
-                    <Chip size="small" label={parseSpec(p.graph).spec.network.blocks.length} variant="outlined" />
+                    <Chip size="small" label={parseSpec(p.graph).network.blocks.length} variant="outlined" />
                   </TableCell>
                   <TableCell>{new Date(p.createdAt).toLocaleString()}</TableCell>
                   <TableCell>{p.updatedAt ? new Date(p.updatedAt).toLocaleString() : "—"}</TableCell>

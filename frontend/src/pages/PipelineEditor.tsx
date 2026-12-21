@@ -4,7 +4,6 @@ import {
   Background,
   BackgroundVariant,
   Controls,
-  type Connection,
   type Edge,
   type Node,
   type NodeChangeset,
@@ -12,6 +11,7 @@ import {
   MiniMap,
   ReactFlow,
   ReactFlowProvider,
+  useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
@@ -20,10 +20,8 @@ import {
   Box,
   Button,
   CircularProgress,
-  Divider,
+  GlobalStyles,
   IconButton,
-  Menu,
-  MenuItem,
   Snackbar,
   Stack,
   Tab,
@@ -36,20 +34,30 @@ import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import DeleteIcon from "@mui/icons-material/Delete";
 import FactCheckIcon from "@mui/icons-material/FactCheck";
+import StorageIcon from "@mui/icons-material/Storage";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import SaveIcon from "@mui/icons-material/Save";
 import ConfirmDialog from "../components/common/ConfirmDialog";
 import { errorMessage } from "../components/recipe/format";
 import BlockInspector from "../components/training/BlockInspector";
+import BlockPickerDialog from "../components/training/BlockPickerDialog";
+import CanvasLegend from "../components/training/CanvasLegend";
 import BlockNode, { type BlockNodeData } from "../components/training/BlockNode";
-import InputsPanel from "../components/training/InputsPanel";
+import InputInspector from "../components/training/InputInspector";
+import AddInputDialog from "../components/training/AddInputDialog";
+import InputNode, { type InputNodeData } from "../components/training/InputNode";
 import SettingsPanel from "../components/training/SettingsPanel";
 import {
   blockName,
-  connectBlocks,
   deriveEdges,
+  freeSpot,
   describeLoc,
+  INPUT_COLORS,
   INPUT_KINDS,
+  inputLabel,
+  slugName,
+  inputVersion,
+  missingRequired,
   newId,
   parseSpec,
   removeBlock,
@@ -60,26 +68,30 @@ import {
 import { useDatasets } from "../hooks/useDatasets";
 import { useDeletePipeline, usePipeline, useUpdatePipeline } from "../hooks/usePipelines";
 import { useTrainingSchema, useValidateTraining } from "../hooks/useTraining";
-import type { PipelineSpec, TrainingBlock, TrainingValidation } from "../types";
+import type { PipelineInput, PipelineSpec, TrainingBlock, TrainingValidation } from "../types";
 
-const nodeTypes = { block: BlockNode };
+// Not "input": React Flow styles its built-in "input" node type (a black-bordered box).
+const nodeTypes = { block: BlockNode, pipelineInput: InputNode };
 
 const EDGE_COLOR = "#1976d2";
-const edgeStyle = (kind: "ref" | "chain" | "source") => ({
-  type: "default" as const,
-  animated: kind !== "source",
-  markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18, color: kind === "source" ? "#90a4ae" : EDGE_COLOR },
-  style: {
-    strokeWidth: kind === "source" ? 1.5 : 2.5,
-    stroke: kind === "source" ? "#90a4ae" : EDGE_COLOR,
-    strokeDasharray: kind === "chain" ? "6 4" : kind === "source" ? "2 4" : undefined,
-  },
-});
+const edgeStyle = (kind: "ref" | "chain" | "source" | "input", inputColor = "#00695c") => {
+  const color = kind === "source" ? "#90a4ae" : kind === "input" ? inputColor : EDGE_COLOR;
+  return {
+    type: "default" as const,
+    animated: kind !== "source",
+    markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18, color },
+    style: {
+      strokeWidth: kind === "source" ? 1.5 : 2.5,
+      stroke: color,
+      strokeDasharray: kind === "chain" ? "6 4" : kind === "source" ? "2 4" : undefined,
+    },
+  };
+};
 
 /** Block settings worth showing on the node face (beyond its name and references). */
 const SUMMARY_SKIP = new Set(["name", "spec_version", "inputs", "input", "prediction", "target"]);
 
-type TabKey = "inputs" | "network" | "settings";
+type TabKey = "pipeline" | "settings";
 
 export default function PipelineEditor() {
   return (
@@ -108,23 +120,24 @@ function PipelineEditorInner() {
 
   const [name, setName] = useState("");
   const [spec, setSpec] = useState<PipelineSpec | null>(null);
-  const [legacy, setLegacy] = useState(false);
-  const [tab, setTab] = useState<TabKey>("inputs");
+  const [tab, setTab] = useState<TabKey>("pipeline");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [addAnchor, setAddAnchor] = useState<HTMLElement | null>(null);
+  // The add-block dialog, and the node whose "+" opened it (null = the toolbar button).
+  const [addMenu, setAddMenu] = useState<{ fromId: string | null } | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [addInputOpen, setAddInputOpen] = useState(false);
   const [saved, setSaved] = useState(false);
   const [validation, setValidation] = useState<{ result: TrainingValidation | null; problems: string[] } | null>(null);
-  const [connectNote, setConnectNote] = useState<string | null>(null);
   const seeded = useRef(false);
+  const reactFlow = useReactFlow();
+  // A node just added, to bring into view once React Flow has measured it.
+  const [focusId, setFocusId] = useState<string | null>(null);
 
   // Seed from the loaded pipeline exactly once.
   useEffect(() => {
     if (seeded.current || !pipelineQuery.data) return;
-    const parsed = parseSpec(pipelineQuery.data.graph);
     setName(pipelineQuery.data.name);
-    setSpec(parsed.spec);
-    setLegacy(parsed.legacy);
+    setSpec(parseSpec(pipelineQuery.data.graph));
     seeded.current = true;
   }, [pipelineQuery.data]);
 
@@ -143,32 +156,114 @@ function PipelineEditorInner() {
     [edit],
   );
 
+  /**
+   * Create a `data` block reading `inputId`, just before `beforeId` in the order (it has to
+   * exist before the block that names it), and return its name — for a union picking a dataset.
+   */
+  const addDataBlockFor = (inputId: string, beforeId: string): string => {
+    if (!spec) return "";
+    const input = spec.inputs.find((i) => i.id === inputId);
+    const name = uniqueName(slugName(input ? inputLabel(input, spec.inputs, datasetsQuery.data ?? []) : "data"), blocks);
+    const block: TrainingBlock = { id: newId("blk"), kind: "data", input: inputId, config: { name } };
+    const anchor = spec.layout[beforeId] ?? { x: 300, y: 140 };
+    const position = freeSpot(spec.layout, { x: anchor.x - 260, y: anchor.y });
+    edit((s) => {
+      const list = [...s.network.blocks];
+      const at = Math.max(0, list.findIndex((b) => b.id === beforeId));
+      list.splice(at, 0, block);
+      return { ...s, network: { ...s.network, blocks: list }, layout: { ...s.layout, [block.id]: position } };
+    });
+    return name;
+  };
+
+  // Node "+" and trash. Stable, so the node data they ride in only changes with the spec.
+  const openAddMenu = useCallback(
+    (fromId: string) => setAddMenu({ fromId }),
+    [],
+  );
+  const deleteNodeById = useCallback(
+    (nodeId: string) => {
+      edit((s) => {
+        if (s.inputs.some((i) => i.id === nodeId)) {
+          return {
+            ...s,
+            inputs: s.inputs.filter((i) => i.id !== nodeId),
+            // A block whose input was removed reads none.
+            network: {
+              ...s.network,
+              blocks: s.network.blocks.map((b) => (b.input === nodeId ? { ...b, input: null } : b)),
+            },
+          };
+        }
+        return { ...s, network: { ...s.network, blocks: removeBlock(s.network.blocks, nodeId, references) } };
+      });
+      setSelectedId((current) => (current === nodeId ? null : current));
+    },
+    [edit, references],
+  );
+
   // --- Canvas ---------------------------------------------------------------------------
-  const flaggedNames = useMemo(() => {
-    const names = new Set<string>();
+  const flaggedIds = useMemo(() => {
+    const ids = new Set<string>();
     for (const error of validation?.result?.errors ?? []) {
       const parts = error.loc.split(".");
       if (parts[0] === "network" && parts[1] === "blocks" && /^\d+$/.test(parts[2] ?? "")) {
         const b = blocks[Number(parts[2])];
-        if (b) names.add(b.id);
+        if (b) ids.add(b.id);
       }
     }
-    return names;
+    return ids;
   }, [validation, blocks]);
 
-  const nodes: Node[] = useMemo(
-    () =>
-      blocks.map((block, index) => {
+  const inputs = useMemo(() => spec?.inputs ?? [], [spec]);
+  // Each input's accent colour, by its position in the list; its edges share it.
+  const inputColor = useCallback(
+    (inputId: string) => INPUT_COLORS[Math.max(0, inputs.findIndex((i) => i.id === inputId)) % INPUT_COLORS.length],
+    [inputs],
+  );
+  // The nodes as the spec describes them. React Flow keeps its own copy (`rfNodes`, below)
+  // because it stores each node's measured size and drag state on it; rebuilding the list
+  // from the spec on every render would drop those and make nodes flicker while dragged.
+  const derivedNodes: Node[] = useMemo(
+    () => [
+      ...inputs.map((input, index) => {
+        const data: InputNodeData = {
+          onAdd: openAddMenu,
+          onDelete: deleteNodeById,
+          datasetName: datasetsQuery.data?.some((d) => d.id === input.datasetId)
+            ? inputLabel(input, inputs, datasetsQuery.data ?? [])
+            : null,
+          cleaning: input.cleaning,
+          features: input.features,
+          color: inputColor(input.id),
+        };
+        return {
+          id: input.id,
+          type: "pipelineInput",
+          position: spec?.layout[input.id] ?? { x: -300, y: 60 + index * 230 },
+          data,
+          selected: input.id === selectedId,
+        };
+      }),
+      ...blocks.map((block, index) => {
         const input = INPUT_KINDS.has(block.kind) ? spec?.inputs.find((i) => i.id === block.input) : undefined;
         const data: BlockNodeData = {
+          onAdd: openAddMenu,
+          onDelete: deleteNodeById,
           kind: block.kind,
           name: blockName(block),
           order: index + 1,
-          inputLabel: INPUT_KINDS.has(block.kind) ? (input?.name ?? null) : undefined,
+          inputLabel: INPUT_KINDS.has(block.kind)
+            ? input
+              ? inputLabel(input, inputs, datasetsQuery.data ?? []) +
+                (block.kind === "data" ? ` (${inputVersion(input)})` : "")
+              : null
+            : undefined,
           summary: Object.entries(block.config).filter(
             ([k, v]) => !SUMMARY_SKIP.has(k) && v !== undefined && v !== "" && !(typeof v === "object" && v !== null && !Array.isArray(v)),
           ),
-          flagged: flaggedNames.has(block.id),
+          flagged: flaggedIds.has(block.id),
+          missing: schema ? missingRequired(block, schema) : [],
         };
         return {
           id: block.id,
@@ -178,12 +273,51 @@ function PipelineEditorInner() {
           selected: block.id === selectedId,
         };
       }),
-    [blocks, spec, selectedId, flaggedNames],
+    ],
+    [inputs, blocks, spec, selectedId, flaggedIds, datasetsQuery.data, openAddMenu, deleteNodeById, inputColor, schema],
   );
 
+  const [rfNodes, setRfNodes] = useState<Node[]>([]);
+
+  // Centre a newly added node in the visible canvas (left of the side panel that opens for
+  // it), keeping the current zoom unless it is too far out to read the node.
+  useEffect(() => {
+    if (!focusId) return;
+    const node = rfNodes.find((n) => n.id === focusId);
+    if (!node?.measured?.width || !node.measured.height) return; // not measured yet; retry on the next change
+    const zoom = Math.max(reactFlow.getZoom(), 0.8);
+    const panelOffset = 190 / zoom; // half the 380px side panel, in canvas units
+    void reactFlow.setCenter(
+      node.position.x + node.measured.width / 2 + panelOffset,
+      node.position.y + node.measured.height / 2,
+      { zoom, duration: 400 },
+    );
+    setFocusId(null);
+  }, [focusId, rfNodes, reactFlow]);
+  useEffect(() => {
+    setRfNodes((previous) =>
+      derivedNodes.map((node) => {
+        const kept = previous.find((p) => p.id === node.id);
+        if (!kept) return node;
+        // Keep React Flow's own fields (measured size, dragging); take data from the spec.
+        return { ...kept, type: node.type, data: node.data, selected: node.selected, position: kept.dragging ? kept.position : node.position };
+      }),
+    );
+  }, [derivedNodes]);
+
   const edges: Edge[] = useMemo(
-    () =>
-      deriveEdges(blocks, references).map((e) => ({
+    () => [
+      // Which input each data/points block reads.
+      ...blocks
+        .filter((b) => INPUT_KINDS.has(b.kind) && b.input && inputs.some((i) => i.id === b.input))
+        .map((b) => ({
+          id: `input:${b.input}->${b.id}`,
+          source: b.input as string,
+          target: b.id,
+          deletable: false,
+          ...edgeStyle("input", inputColor(b.input as string)),
+        })),
+      ...deriveEdges(blocks, references).map((e) => ({
         id: e.id,
         source: e.source,
         target: e.target,
@@ -191,50 +325,68 @@ function PipelineEditorInner() {
         deletable: false,
         ...edgeStyle(e.kind),
       })),
-    [blocks, references],
+    ],
+    [inputs, blocks, references, inputColor],
   );
 
-  // Only positions are taken from the canvas (selection is our own state); they go to the layout.
+  // React Flow applies every change to its own copy; a finished drag is saved to the layout
+  // (onNodeDragStop, below).
   const onNodesChange = useCallback((changes: NodeChangeset<Node>) => {
-    const moves = changes.getByType("position").filter((c) => c.position);
-    if (moves.length === 0) return;
-    setSpec((s) =>
-      s ? { ...s, layout: { ...s.layout, ...Object.fromEntries(moves.map((c) => [c.id, c.position!])) } } : s,
-    );
+    setRfNodes((current) => changes.applyTo(current));
   }, []);
 
-  const onConnect = useCallback(
-    (connection: Connection) => {
-      if (!schema || !connection.source || !connection.target) return;
-      const next = connectBlocks(blocks, connection.source, connection.target, schema);
-      if (next) {
-        setBlocks(() => next);
-        setConnectNote(null);
-      } else {
-        setConnectNote("That block has no field that can read another block — it reads the block before it.");
-      }
-    },
-    [blocks, schema, setBlocks],
-  );
-
-  const addBlock = (kind: string) => {
+  /**
+   * Add a block of `kind`. From an input's "+", a data/points block reads that input. From a
+   * block's "+", the new block goes right after it in the order (so it reads that block, or
+   * for a `union`/`head` names it); from the toolbar it goes last.
+   */
+  const addBlock = (kind: string, fromId: string | null) => {
     if (!spec) return;
+    const fromInput = fromId ? spec.inputs.find((i) => i.id === fromId) : undefined;
+    const fromBlock = fromId ? blocks.find((b) => b.id === fromId) : undefined;
+    // A block reading an input is named after its dataset, so lists and the canvas read well.
+    const stem =
+      fromInput && INPUT_KINDS.has(kind)
+        ? slugName(inputLabel(fromInput, inputs, datasetsQuery.data ?? [])) + (kind === "points" ? "_points" : "")
+        : kind;
+    const config: Record<string, unknown> = { name: uniqueName(stem, blocks) };
+    if (fromBlock && kind === "union") config.inputs = [blockName(fromBlock)];
+    if (fromBlock && kind === "head") config.input = blockName(fromBlock);
     const block: TrainingBlock = {
       id: newId("blk"),
       kind,
-      input: INPUT_KINDS.has(kind) ? (spec.inputs[0]?.id ?? null) : undefined,
-      config: { name: uniqueName(kind, blocks) },
+      input: INPUT_KINDS.has(kind) ? (fromInput?.id ?? spec.inputs[0]?.id ?? null) : undefined,
+      config,
     };
-    const last = blocks.at(-1);
-    const lastPos = last ? spec.layout[last.id] : undefined;
-    const position = lastPos ? { x: lastPos.x + 250, y: lastPos.y } : { x: 60 + blocks.length * 250, y: 140 };
+    const anchorId = fromId ?? blocks.at(-1)?.id;
+    const anchorPos = anchorId ? spec.layout[anchorId] : undefined;
+    const position = freeSpot(
+      spec.layout,
+      anchorPos ? { x: anchorPos.x + 260, y: anchorPos.y } : { x: 60 + blocks.length * 250, y: 140 },
+    );
+    edit((s) => {
+      const list = [...s.network.blocks];
+      const at = fromBlock ? list.findIndex((b) => b.id === fromBlock.id) + 1 : list.length;
+      list.splice(at, 0, block);
+      return { ...s, network: { ...s.network, blocks: list }, layout: { ...s.layout, [block.id]: position } };
+    });
+    setSelectedId(block.id);
+    setFocusId(block.id);
+    setAddMenu(null);
+  };
+
+  const createInput = (fields: Omit<PipelineInput, "id">) => {
+    const input: PipelineInput = { id: newId("in"), ...fields };
+    // Below the lowest input already on the canvas.
+    const lowest = Math.max(-110, ...inputs.map((i) => spec?.layout[i.id]?.y ?? -110));
     edit((s) => ({
       ...s,
-      network: { ...s.network, blocks: [...s.network.blocks, block] },
-      layout: { ...s.layout, [block.id]: position },
+      inputs: [...s.inputs, input],
+      layout: { ...s.layout, [input.id]: { x: -300, y: lowest + 230 } },
     }));
-    setSelectedId(block.id);
-    setAddAnchor(null);
+    setAddInputOpen(false);
+    setSelectedId(input.id);
+    setFocusId(input.id);
   };
 
   const moveBlock = (blockId: string, delta: number) =>
@@ -251,9 +403,6 @@ function PipelineEditorInner() {
   const runValidation = () => {
     if (!spec) return;
     const { body, problems } = resolveForValidation(spec, datasetsQuery.data ?? []);
-    for (const input of spec.inputs) {
-      if (!input.cleaning) problems.push(`Input “${input.name}” has no cleaning recipe.`);
-    }
     setValidation({ result: null, problems });
     validate.mutate(body, { onSuccess: (result) => setValidation({ result, problems }) });
   };
@@ -262,12 +411,7 @@ function PipelineEditorInner() {
     if (!id || !spec) return;
     update.mutate(
       { id, payload: { name: name.trim() || "Untitled pipeline", graph: spec } },
-      {
-        onSuccess: () => {
-          setSaved(true);
-          setLegacy(false);
-        },
-      },
+      { onSuccess: () => setSaved(true) },
     );
   };
 
@@ -275,6 +419,17 @@ function PipelineEditorInner() {
   if (pipelineQuery.isError || !pipelineQuery.data || !spec)
     return <Alert severity="error">Failed to load pipeline.</Alert>;
 
+  const selectedInput = spec.inputs.find((i) => i.id === selectedId) ?? null;
+  // Where a block added from the dialog goes, said in its title.
+  const addFrom = addMenu?.fromId ?? null;
+  const addMenuFromInput = !!addFrom && spec.inputs.some((i) => i.id === addFrom);
+  const addMenuBlock = addFrom ? blocks.find((b) => b.id === addFrom) : undefined;
+  const addMenuInput = addMenuFromInput ? spec.inputs.find((i) => i.id === addFrom) : undefined;
+  const addMenuContext = addMenuInput
+    ? `reading “${inputLabel(addMenuInput, spec.inputs, datasetsQuery.data ?? [])}”`
+    : addMenuBlock
+      ? `after “${blockName(addMenuBlock)}”`
+      : undefined;
   const selectedIndex = blocks.findIndex((b) => b.id === selectedId);
   const selected = selectedIndex >= 0 ? blocks[selectedIndex] : null;
   const result = validation?.result;
@@ -282,9 +437,9 @@ function PipelineEditorInner() {
   return (
     <Box
       sx={{
-        mt: -3,
-        mr: -3,
-        mb: -3,
+        // Cancel the page's own p:3 on every side (the nav drawer sits beside <main>, not
+        // inside it), so the canvas frame's margin is the same all round.
+        m: -3,
         height: "calc(100vh - 64px)",
         display: "flex",
         flexDirection: "column",
@@ -292,6 +447,13 @@ function PipelineEditorInner() {
         position: "relative",
       }}
     >
+      <GlobalStyles
+        styles={{
+          ".pipeline-node-actions": { opacity: 0, transition: "opacity 0.12s" },
+          ".pipeline-node:hover .pipeline-node-actions": { opacity: 1 },
+          ".react-flow__node.selected .pipeline-node-actions": { opacity: 1 },
+        }}
+      />
       {/* Toolbar */}
       <Stack
         direction="row"
@@ -339,16 +501,10 @@ function PipelineEditorInner() {
       </Stack>
 
       <Tabs value={tab} onChange={(_, v) => setTab(v as TabKey)} sx={{ px: 2, borderBottom: "1px solid", borderColor: "divider" }}>
-        <Tab value="inputs" label={`Inputs (${spec.inputs.length})`} />
-        <Tab value="network" label={`Training network (${blocks.length})`} />
+        <Tab value="pipeline" label={`Pipeline (${spec.inputs.length} inputs · ${blocks.length} blocks)`} />
         <Tab value="settings" label="Training settings" />
       </Tabs>
 
-      {legacy && (
-        <Alert severity="info" onClose={() => setLegacy(false)} sx={{ borderRadius: 0 }}>
-          This pipeline was saved in the old feature-graph format; it starts empty here. Saving replaces it.
-        </Alert>
-      )}
       {update.isError && (
         <Alert severity="error" sx={{ borderRadius: 0 }}>
           {errorMessage(update.error, "Saving the pipeline failed.")}
@@ -376,7 +532,9 @@ function PipelineEditorInner() {
             {!result
               ? "Checking…"
               : result.valid && validation.problems.length === 0
-                ? "GraFlex accepts this training config"
+                ? result.warnings.length
+                  ? "GraFlex accepts this training config, with warnings"
+                  : "GraFlex accepts this training config"
                 : "This training config has problems"}
           </AlertTitle>
           {validation.problems.map((p) => (
@@ -401,27 +559,6 @@ function PipelineEditorInner() {
       )}
 
       <Box sx={{ flexGrow: 1, minHeight: 0, position: "relative" }}>
-        {tab === "inputs" && (
-          <InputsPanel
-            inputs={spec.inputs}
-            blocks={blocks}
-            datasets={datasetsQuery.data ?? []}
-            onChange={(inputs) =>
-              edit((s) => ({
-                ...s,
-                inputs,
-                // A block whose input was removed reads none.
-                network: {
-                  ...s.network,
-                  blocks: s.network.blocks.map((b) =>
-                    b.input && !inputs.some((i) => i.id === b.input) ? { ...b, input: null } : b,
-                  ),
-                },
-              }))
-            }
-          />
-        )}
-
         {tab === "settings" &&
           (schema ? (
             <SettingsPanel
@@ -439,60 +576,59 @@ function PipelineEditorInner() {
             </Box>
           ))}
 
-        {tab === "network" && (
+        {tab === "pipeline" && (
           <Box sx={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column" }}>
             <Stack
               direction="row"
               spacing={1}
               sx={{ alignItems: "center", px: 2, py: 0.75, borderBottom: "1px solid", borderColor: "divider", bgcolor: "background.paper" }}
             >
-              <Button size="small" startIcon={<AddIcon />} disabled={!schema} onClick={(e) => setAddAnchor(e.currentTarget)}>
+              <Button size="small" startIcon={<StorageIcon />} onClick={() => setAddInputOpen(true)}>
+                Add input
+              </Button>
+              <Button size="small" startIcon={<AddIcon />} disabled={!schema} onClick={() => setAddMenu({ fromId: null })}>
                 Add block
               </Button>
-              <Divider orientation="vertical" flexItem />
-              <Typography variant="caption" sx={{ color: "text.secondary" }}>
-                Solid arrows: a block reads the block it names · dashed: reads the block before it · dotted: a view's
-                data source. Drag from a block's right handle to another block to wire it.
-              </Typography>
+              <CanvasLegend />
             </Stack>
-            <Menu anchorEl={addAnchor} open={!!addAnchor} onClose={() => setAddAnchor(null)}>
-              {Object.entries(schema?.block_models ?? {}).map(([kind, model]) => {
-                const description = schema?.training_schema.$defs?.[model]?.description;
-                return (
-                  <MenuItem key={kind} onClick={() => addBlock(kind)} sx={{ display: "block", maxWidth: 420, whiteSpace: "normal" }}>
-                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                      {kind}
-                    </Typography>
-                    {typeof description === "string" && (
-                      <Typography variant="caption" sx={{ color: "text.secondary" }}>
-                        {description.split("\n")[0]}
-                      </Typography>
-                    )}
-                  </MenuItem>
-                );
-              })}
-            </Menu>
 
-            <Box sx={{ flexGrow: 1, position: "relative", minHeight: 0, bgcolor: "#f5f7fa" }}>
+            {/* The canvas, framed with a margin so its edges are visible. */}
+            <Box
+              sx={{
+                flexGrow: 1,
+                position: "relative",
+                minHeight: 0,
+                m: 2,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: 2,
+                overflow: "hidden",
+                bgcolor: "#f5f7fa",
+              }}
+            >
               <ReactFlow
-                nodes={nodes}
+                nodes={rfNodes}
                 edges={edges}
                 nodeTypes={nodeTypes}
                 onNodesChange={onNodesChange}
-                onConnect={onConnect}
+                onNodeDragStop={(_, __, moved) =>
+                  setSpec((s) =>
+                    s ? { ...s, layout: { ...s.layout, ...Object.fromEntries(moved.map((n) => [n.id, n.position])) } } : s,
+                  )
+                }
+                nodesConnectable={false}
                 onNodeClick={(_, node) => setSelectedId(node.id)}
                 onPaneClick={() => setSelectedId(null)}
                 fitView
                 deleteKeyCode={null}
                 proOptions={{ hideAttribution: true }}
-                style={{ background: "#f5f7fa" }}
               >
                 <Background variant={BackgroundVariant.Dots} gap={18} size={1.5} color="#b4c0cc" />
                 <Controls />
                 <MiniMap pannable zoomable nodeStrokeWidth={2} />
               </ReactFlow>
 
-              {blocks.length === 0 && (
+              {blocks.length === 0 && inputs.length === 0 && (
                 <Box
                   sx={{
                     position: "absolute",
@@ -506,13 +642,30 @@ function PipelineEditorInner() {
                   }}
                 >
                   <Typography variant="h6" sx={{ color: "text.secondary" }}>
-                    Model the training stage
+                    Start from a dataset
                   </Typography>
-                  <Typography variant="body2" sx={{ color: "text.secondary", maxWidth: 520, textAlign: "center" }}>
-                    Add a <code>data</code> block per input, then process and read out the nodes — e.g. project → graph →
-                    time → view → loss. Validate checks it in GraFlex without running anything.
+                  <Typography variant="body2" sx={{ color: "text.secondary", maxWidth: 560, textAlign: "center" }}>
+                    Click “Add input” and pick a dataset (and its recipes). Then use the input's “+” to add a{" "}
+                    <code>data</code> block, and keep adding from each block's “+” — e.g. project → graph → time → view →
+                    loss. Validate checks it in GraFlex without running anything.
                   </Typography>
                 </Box>
+              )}
+
+              {selectedInput && (
+                <InputInspector
+                  key={selectedInput.id}
+                  input={selectedInput}
+                  inputs={spec.inputs}
+                  blocks={blocks}
+                  datasets={datasetsQuery.data ?? []}
+                  onChange={(next) => edit((s) => ({ ...s, inputs: s.inputs.map((i) => (i.id === next.id ? next : i)) }))}
+                  onUnlink={(blockId) =>
+                    setBlocks((list) => list.map((b) => (b.id === blockId ? { ...b, input: null } : b)))
+                  }
+                  onDelete={() => deleteNodeById(selectedInput.id)}
+                  onClose={() => setSelectedId(null)}
+                />
               )}
 
               {selected && schema && (
@@ -523,13 +676,12 @@ function PipelineEditorInner() {
                   blocks={blocks}
                   schema={schema}
                   inputs={spec.inputs}
+                  datasets={datasetsQuery.data ?? []}
+                  onAddDataBlock={(inputId) => addDataBlockFor(inputId, selected.id)}
                   onChange={(next) => setBlocks((list) => list.map((b) => (b.id === next.id ? next : b)))}
                   onRename={(next) => setBlocks((list) => renameBlock(list, selected.id, next, references))}
                   onMove={(delta) => moveBlock(selected.id, delta)}
-                  onDelete={() => {
-                    setBlocks((list) => removeBlock(list, selected.id, references));
-                    setSelectedId(null);
-                  }}
+                  onDelete={() => deleteNodeById(selected.id)}
                   onClose={() => setSelectedId(null)}
                 />
               )}
@@ -538,6 +690,20 @@ function PipelineEditorInner() {
         )}
       </Box>
 
+      <BlockPickerDialog
+        open={!!addMenu}
+        schema={schema}
+        context={addMenuContext}
+        allowed={addMenuFromInput ? INPUT_KINDS : undefined}
+        onPick={(kind) => addBlock(kind, addMenu?.fromId ?? null)}
+        onClose={() => setAddMenu(null)}
+      />
+      <AddInputDialog
+        open={addInputOpen}
+        datasets={datasetsQuery.data ?? []}
+        onClose={() => setAddInputOpen(false)}
+        onCreate={createInput}
+      />
       <ConfirmDialog
         open={deleteOpen}
         title="Delete pipeline"
@@ -554,16 +720,6 @@ function PipelineEditorInner() {
       >
         <Alert severity="success" variant="filled" onClose={() => setSaved(false)}>
           Pipeline saved.
-        </Alert>
-      </Snackbar>
-      <Snackbar
-        open={!!connectNote}
-        autoHideDuration={3500}
-        onClose={() => setConnectNote(null)}
-        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-      >
-        <Alert severity="info" variant="filled" onClose={() => setConnectNote(null)}>
-          {connectNote}
         </Alert>
       </Snackbar>
     </Box>

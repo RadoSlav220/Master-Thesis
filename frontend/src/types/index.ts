@@ -223,12 +223,12 @@ export interface TrainingValidation {
 }
 
 /**
- * One named input of a pipeline: a dataset with the cleaning and feature recipes applied to
- * it (by name, version pinned or `latest`). Training `data`/`points` blocks read an input.
+ * One input of a pipeline: a dataset with the cleaning and feature recipes applied to it (by
+ * name, version pinned or `latest`). Training `data`/`points` blocks read an input. It is
+ * labelled by its dataset (see `inputLabel`), so it carries no name of its own.
  */
 export interface PipelineInput {
   id: string;
-  name: string;
   datasetId: string | null;
   cleaning: RecipeRef | null;
   features: RecipeRef | null;

@@ -98,7 +98,7 @@ export function AnalyzeResult({ report }: { report: EdaReport }) {
  * (flagged-row samples, time gaps) are tucked behind a per-table expander. Empty tables are
  * omitted, so a clean result visibly drops the problem tables a dirty one showed.
  */
-export function SectionSummary({ section }: { section: EdaSection }) {
+function SectionSummary({ section }: { section: EdaSection }) {
   const valueEntries = Object.entries(section.values);
   const tableEntries = Object.entries(section.tables).filter(
     ([name, rows]) => rows.length > 0 && !HIDDEN_EDA_TABLES.has(name),

@@ -1,4 +1,4 @@
-import type { Dataset, PipelineSpec, TrainingBlock, TrainingSchema } from "../../types";
+import type { Dataset, PipelineInput, PipelineSpec, TrainingBlock, TrainingSchema } from "../../types";
 
 /** A new, empty pipeline spec. */
 export function emptySpec(): PipelineSpec {
@@ -12,26 +12,28 @@ export function emptySpec(): PipelineSpec {
   };
 }
 
-/**
- * Read a stored pipeline's spec. Anything that isn't a v2 spec (nothing saved yet, or the old
- * feature-DAG shape) starts empty; `legacy` says whether something old was discarded.
- */
-export function parseSpec(graph: unknown): { spec: PipelineSpec; legacy: boolean } {
-  if (graph && typeof graph === "object" && (graph as { kind?: unknown }).kind === "pipeline/v2") {
-    const g = graph as Partial<PipelineSpec>;
-    return {
-      spec: {
-        ...emptySpec(),
-        ...g,
-        network: { blocks: g.network?.blocks ?? [], model: g.network?.model ?? {} },
-      } as PipelineSpec,
-      legacy: false,
-    };
+/** Read a stored pipeline's spec; anything that isn't a v2 spec (nothing saved yet) starts empty. */
+export function parseSpec(graph: unknown): PipelineSpec {
+  if (!graph || typeof graph !== "object" || (graph as { kind?: unknown }).kind !== "pipeline/v2") return emptySpec();
+  const g = graph as Partial<PipelineSpec>;
+  return {
+    ...emptySpec(),
+    ...g,
+    network: { blocks: g.network?.blocks ?? [], model: g.network?.model ?? {} },
+  } as PipelineSpec;
+}
+
+/** The first spot at or below `start` that no node in `layout` already occupies. */
+export function freeSpot(
+  layout: PipelineSpec["layout"],
+  start: { x: number; y: number },
+): { x: number; y: number } {
+  const taken = Object.values(layout);
+  let spot = start;
+  while (taken.some((p) => Math.abs(p.x - spot.x) < 120 && Math.abs(p.y - spot.y) < 90)) {
+    spot = { x: spot.x, y: spot.y + 130 };
   }
-  const hasContent = !!graph && typeof graph === "object" && Object.keys(graph as object).length > 0;
-  const isEmptyDag =
-    hasContent && Array.isArray((graph as { nodes?: unknown[] }).nodes) && (graph as { nodes: unknown[] }).nodes.length === 0;
-  return { spec: emptySpec(), legacy: hasContent && !isEmptyDag };
+  return spot;
 }
 
 let counter = 0;
@@ -43,6 +45,11 @@ export function newId(prefix: string): string {
 
 export const blockName = (block: TrainingBlock): string => String(block.config.name ?? "");
 
+/** A block-name stem from a label: "Sofia Air (2)" → "sofia_air_2" ("data" if nothing is left). */
+export function slugName(label: string): string {
+  return label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "data";
+}
+
 /** `kind`, `kind_2`, ... — the first name no other block uses. */
 export function uniqueName(base: string, blocks: TrainingBlock[]): string {
   const taken = new Set(blocks.map(blockName));
@@ -52,12 +59,69 @@ export function uniqueName(base: string, blocks: TrainingBlock[]): string {
   return `${base}_${i}`;
 }
 
-/** Blocks that start a chain (load or name nodes) rather than read the previous block. */
-const ENTRY_KINDS = new Set(["data", "points"]);
-/** Blocks that read a pipeline input's dataset tables. */
+/**
+ * How an input is labelled: its dataset's name, with " (2)", " (3)", ... when the same dataset
+ * is used by more than one input (e.g. with different cleaning recipes).
+ */
+export function inputLabel(input: PipelineInput, inputs: PipelineInput[], datasets: Dataset[]): string {
+  const name = datasets.find((d) => d.id === input.datasetId)?.name ?? "no dataset";
+  const sameDataset = inputs.filter((i) => i.datasetId === input.datasetId);
+  const position = sameDataset.findIndex((i) => i.id === input.id);
+  return position > 0 ? `${name} (${position + 1})` : name;
+}
+
+/**
+ * Which stored version a `data` block reading `input` gets: `features` when the input applies
+ * a feature recipe, else `cleaned` when it applies a cleaning recipe, else `raw`.
+ */
+export function inputVersion(input: PipelineInput): "raw" | "cleaned" | "features" {
+  if (input.features) return "features";
+  if (input.cleaning) return "cleaned";
+  return "raw";
+}
+
+/** The accent colours cycled across inputs, so several datasets stay tell-apart on the canvas. */
+export const INPUT_COLORS = ["#2e7d32", "#1976d2", "#c62828", "#6a1b9a", "#ef6c00"];
+
+/** Each block kind's role on the canvas: a label and a colour (blocks of one role share it). */
+export const BLOCK_ROLES: { label: string; color: string; kinds: string[]; hint: string }[] = [
+  { label: "Input", color: "#0277bd", kinds: ["data", "points"], hint: "Bring nodes in" },
+  { label: "Combine", color: "#6a1b9a", kinds: ["union"], hint: "Put node sets together" },
+  { label: "Process", color: "#2e7d32", kinds: ["project", "select", "graph", "time"], hint: "Transform the nodes" },
+  { label: "Output", color: "#e65100", kinds: ["view", "dataview", "head"], hint: "Say what is predicted" },
+  { label: "Objective", color: "#c62828", kinds: ["loss"], hint: "Say how it is scored" },
+];
+
+export function blockRole(kind: string): { label: string; color: string } {
+  return BLOCK_ROLES.find((r) => r.kinds.includes(kind)) ?? { label: "Block", color: "#455a64" };
+}
+
+/** Required fields the editor fills in itself (never "missing" from the user's point of view). */
+const AUTO_FILLED = new Set(["kind", "spec_version", "entity", "topology_entity", "version"]);
+
+/**
+ * The required settings of `block` that are still empty, per GraFlex's schema for its kind
+ * (plus the pipeline input for a data/points block). Shown on the node and in its panel.
+ */
+export function missingRequired(block: TrainingBlock, schema: TrainingSchema): string[] {
+  const model = schema.block_models[block.kind];
+  const def = model ? schema.training_schema.$defs?.[model] : undefined;
+  const missing: string[] = [];
+  if (INPUT_KINDS.has(block.kind) && !block.input) missing.push("input");
+  for (const field of def?.required ?? []) {
+    if (AUTO_FILLED.has(field)) continue;
+    const value = block.config[field];
+    const empty =
+      value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
+    if (empty) missing.push(field);
+  }
+  return missing;
+}
+
+/** Blocks that read a pipeline input; they start a chain rather than read the previous block. */
 export const INPUT_KINDS = new Set(["data", "points"]);
 
-export interface DerivedEdge {
+interface DerivedEdge {
   id: string;
   source: string;
   target: string;
@@ -97,52 +161,12 @@ export function deriveEdges(blocks: TrainingBlock[], references: string[]): Deri
         }
       }
     }
-    if (!explicit && !ENTRY_KINDS.has(block.kind) && index > 0) {
+    if (!explicit && !INPUT_KINDS.has(block.kind) && index > 0) {
       const previous = blocks[index - 1];
       edges.push({ id: `${previous.id}->${block.id}:chain`, source: previous.id, target: block.id, kind: "chain" });
     }
   });
   return edges;
-}
-
-/** The JSON Schema properties of a block kind's model. */
-export function blockProperties(schema: TrainingSchema, kind: string): Record<string, unknown> {
-  const model = schema.block_models[kind];
-  const def = model ? schema.training_schema.$defs?.[model] : undefined;
-  return (def?.properties as Record<string, unknown> | undefined) ?? {};
-}
-
-/**
- * Wire `sourceId` into `targetId` by setting the target's reference field: appended to
- * `inputs`, else `input`, else (a `loss`) `prediction` for a head or `target` for a dataview.
- * Returns the updated blocks, or `null` if the target has no field that can take it.
- */
-export function connectBlocks(
-  blocks: TrainingBlock[],
-  sourceId: string,
-  targetId: string,
-  schema: TrainingSchema,
-): TrainingBlock[] | null {
-  const source = blocks.find((b) => b.id === sourceId);
-  const target = blocks.find((b) => b.id === targetId);
-  if (!source || !target || source.id === target.id) return null;
-  const props = blockProperties(schema, target.kind);
-  const name = blockName(source);
-  let patch: Record<string, unknown> | null = null;
-  if ("inputs" in props) {
-    const current = Array.isArray(target.config.inputs) ? (target.config.inputs as string[]) : [];
-    patch = { inputs: current.includes(name) ? current : [...current, name] };
-  } else if ("prediction" in props && source.kind === "head") {
-    patch = { prediction: name };
-  } else if ("target" in props && source.kind === "dataview") {
-    patch = { target: name };
-  } else if ("source" in props && source.kind === "data") {
-    patch = { source: name };
-  } else if ("input" in props) {
-    patch = { input: name };
-  }
-  if (!patch) return null;
-  return blocks.map((b) => (b.id === target.id ? { ...b, config: { ...b.config, ...patch } } : b));
 }
 
 /** Rename a block and every reference to it. */
@@ -186,7 +210,8 @@ export function removeBlock(blocks: TrainingBlock[], id: string, references: str
 /**
  * Build the GraFlex training config for validation: each block as `{kind, ...config}`, with a
  * `data`/`points` block's tables filled in from its pipeline input's dataset (measurements →
- * `entity`, stations → `topology_entity`). `problems` lists what could not be filled in.
+ * `entity`, stations → `topology_entity`) and a `data` block's `version` from the recipes the
+ * input applies (see `inputVersion`). `problems` lists what could not be filled in.
  */
 export function resolveForValidation(
   spec: PipelineSpec,
@@ -200,11 +225,14 @@ export function resolveForValidation(
       const input = block.input ? inputs.get(block.input) : undefined;
       const dataset = input?.datasetId ? datasets.find((d) => d.id === input.datasetId) : undefined;
       if (!input) problems.push(`Block “${blockName(block)}” reads no pipeline input.`);
-      else if (!dataset) problems.push(`Input “${input.name}” has no dataset.`);
+      else if (!dataset) problems.push(`Block “${blockName(block)}” reads an input with no dataset.`);
       else {
         const measurements = dataset.provenance?.graflexMeasurementEntity;
         const stations = dataset.provenance?.graflexStationEntity;
-        if (block.kind === "data") resolved.entity = measurements ?? "";
+        if (block.kind === "data") {
+          resolved.entity = measurements ?? "";
+          resolved.version = inputVersion(input);
+        }
         resolved.topology_entity = stations ?? "";
         if (!measurements || !stations) problems.push(`Dataset “${dataset.name}” has no GraFlex tables.`);
       }

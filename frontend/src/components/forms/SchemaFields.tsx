@@ -2,7 +2,7 @@ import { MenuItem, Stack, Switch, TextField, Typography } from "@mui/material";
 import { useEffect, useState, type ReactNode } from "react";
 
 /** A JSON-Schema property, as Pydantic emits it (the subset rendered here). */
-export interface SchemaProperty {
+interface SchemaProperty {
   type?: string | string[];
   enum?: unknown[];
   const?: unknown;
@@ -87,6 +87,8 @@ interface SchemaFieldsProps {
   ) => ReactNode | undefined;
   /** Shown when there is nothing to edit. */
   emptyText?: string;
+  /** Required fields still empty: shown in the error colour until filled. */
+  errorFields?: Set<string>;
 }
 
 /**
@@ -103,6 +105,7 @@ export default function SchemaFields({
   exclude = [],
   renderField,
   emptyText = "This step has no settings.",
+  errorFields,
 }: SchemaFieldsProps) {
   const properties = schema.properties ?? {};
   const skip = new Set(["spec_version", ...exclude]);
@@ -129,6 +132,7 @@ export default function SchemaFields({
       {names.map((name) => {
         const { prop, nullable, union } = resolveProperty(properties[name], defs);
         const label = (prop.title ?? name) + (required.has(name) ? " *" : "");
+        const invalid = errorFields?.has(name) ?? false;
         const current = value[name];
         const shown = current ?? prop.default;
         const custom = renderField?.(name, current, (v) => set(name, v), label);
@@ -144,6 +148,7 @@ export default function SchemaFields({
               select
               size="small"
               label={label}
+              error={invalid}
               helperText={prop.description}
               value={shown === undefined || shown === null ? "" : String(shown)}
               onChange={(e) => set(name, e.target.value === "" ? undefined : e.target.value)}
@@ -178,6 +183,7 @@ export default function SchemaFields({
               type="number"
               size="small"
               label={label}
+              error={invalid}
               helperText={prop.description}
               value={shown === undefined || shown === null ? "" : String(shown)}
               onChange={(e) => {
@@ -196,6 +202,7 @@ export default function SchemaFields({
             <ListField
               key={name}
               label={label}
+              error={invalid}
               helperText={prop.description ?? "Comma-separated"}
               text={asText}
               numeric={itemType !== "string"}
@@ -210,6 +217,7 @@ export default function SchemaFields({
               key={name}
               size="small"
               label={label}
+              error={invalid}
               helperText={prop.description}
               value={shown === undefined || shown === null ? "" : String(shown)}
               onChange={(e) => set(name, e.target.value === "" ? undefined : e.target.value)}
@@ -238,9 +246,11 @@ function ListField({
   helperText,
   text,
   numeric,
+  error = false,
   onChange,
 }: {
   label: string;
+  error?: boolean;
   helperText?: string;
   text: string;
   numeric: boolean;
@@ -252,6 +262,7 @@ function ListField({
     <TextField
       size="small"
       label={label}
+      error={error}
       helperText={helperText}
       value={draft}
       onChange={(e) => {

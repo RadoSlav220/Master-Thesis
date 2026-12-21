@@ -13,7 +13,9 @@ export default function RecipeRefPicker({
   value,
   onChange,
   allowNone = false,
+  noneLabel = "None",
   size = "small",
+  fullWidth = false,
 }: {
   stage: RecipeStage;
   label: string;
@@ -21,7 +23,11 @@ export default function RecipeRefPicker({
   onChange: (next: RecipeRef | null) => void;
   /** Offer a "None" choice (e.g. a pipeline input with no features recipe). */
   allowNone?: boolean;
+  /** What the "None" choice is called, e.g. "None (use raw data)". */
+  noneLabel?: string;
   size?: "small" | "medium";
+  /** Fill the container's width (the name field grows, the version stays compact). */
+  fullWidth?: boolean;
 }) {
   const recipes = useRecipes(stage);
   const versions = useRecipeVersions(stage, value?.name ?? null);
@@ -29,7 +35,7 @@ export default function RecipeRefPicker({
   const missing = value !== null && recipes.data !== undefined && !names.includes(value.name);
 
   return (
-    <Stack direction="row" spacing={1}>
+    <Stack direction="row" spacing={1} sx={fullWidth ? { width: "100%" } : undefined}>
       <TextField
         select
         size={size}
@@ -44,11 +50,11 @@ export default function RecipeRefPicker({
               ? `No ${stage} recipes yet`
               : undefined
         }
-        sx={{ minWidth: 220 }}
+        sx={fullWidth ? { flex: 1, minWidth: 0 } : { minWidth: 220 }}
       >
         {allowNone && (
           <MenuItem value="">
-            <em>None</em>
+            <em>{noneLabel}</em>
           </MenuItem>
         )}
         {missing && value && <MenuItem value={value.name}>{value.name}</MenuItem>}
@@ -65,7 +71,7 @@ export default function RecipeRefPicker({
         value={value?.version ?? "latest"}
         disabled={!value || missing}
         onChange={(e) => value && onChange({ name: value.name, version: e.target.value })}
-        sx={{ minWidth: 120 }}
+        sx={fullWidth ? { width: 112, flexShrink: 0 } : { minWidth: 120 }}
       >
         <MenuItem value="latest">latest</MenuItem>
         {[...(versions.data ?? [])].reverse().map((v) => (
