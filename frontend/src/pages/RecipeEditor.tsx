@@ -16,10 +16,10 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import DownloadIcon from "@mui/icons-material/Download";
 import UploadIcon from "@mui/icons-material/Upload";
+import { arrayMove } from "@dnd-kit/sortable";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import ConfirmDialog from "../components/common/ConfirmDialog";
@@ -124,22 +124,21 @@ function RecipeEditor({ definition, routeName }: { definition: StageDefinition; 
 
   // --- Step editing --------------------------------------------------------------------
   const [dialogOpen, setDialogOpen] = useState(false);
+  // The step dialog edits the step at `editIndex`, or (when null) inserts at `insertAt`.
   const [editIndex, setEditIndex] = useState<number | null>(null);
+  const [insertAt, setInsertAt] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const upsertStep = (spec: PipelineStepSpec) => {
-    setSteps((prev) => (editIndex !== null ? prev.map((s, i) => (i === editIndex ? spec : s)) : [...prev, spec]));
+    setSteps((prev) =>
+      editIndex !== null
+        ? prev.map((s, i) => (i === editIndex ? spec : s))
+        : [...prev.slice(0, insertAt), spec, ...prev.slice(insertAt)],
+    );
     setDialogOpen(false);
     setEditIndex(null);
   };
-  const moveStep = (index: number, delta: number) =>
-    setSteps((prev) => {
-      const target = index + delta;
-      if (target < 0 || target >= prev.length) return prev;
-      const next = [...prev];
-      [next[index], next[target]] = [next[target], next[index]];
-      return next;
-    });
+  const reorderStep = (from: number, to: number) => setSteps((prev) => arrayMove(prev, from, to));
   const removeStep = (index: number) => setSteps((prev) => prev.filter((_, i) => i !== index));
 
   const importFile = async (file: File) => {
@@ -324,7 +323,12 @@ function RecipeEditor({ definition, routeName }: { definition: StageDefinition; 
               <StepList
                 steps={steps}
                 flagged={flagged}
-                onMove={moveStep}
+                onReorder={reorderStep}
+                onInsert={(at) => {
+                  setEditIndex(null);
+                  setInsertAt(at);
+                  setDialogOpen(true);
+                }}
                 onEdit={(i) => {
                   setEditIndex(i);
                   setDialogOpen(true);
@@ -333,15 +337,6 @@ function RecipeEditor({ definition, routeName }: { definition: StageDefinition; 
               />
             </Box>
             <Stack direction="row" spacing={1} sx={{ mb: 3, flexWrap: "wrap", gap: 1 }}>
-              <Button
-                startIcon={<AddIcon />}
-                onClick={() => {
-                  setEditIndex(null);
-                  setDialogOpen(true);
-                }}
-              >
-                Add step
-              </Button>
               <Button
                 variant="outlined"
                 startIcon={<DownloadIcon />}
