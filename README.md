@@ -65,8 +65,8 @@ stack and drops all data.
 - **Backend:** Spring Boot, Java 25, PostgreSQL. Config via env:
   `SPRING_DATASOURCE_*`, `GRAFLEX_SERVICE_URL` (default `http://localhost:8001`).
 - **Frontend:** React + TypeScript (Vite), MUI, TanStack Query, React Flow (pipeline
-  canvas), MapLibre GL. Pages: Dashboard, Datasets, Dataset Details, Cleaning, Features,
-  Pipelines.
+  canvas), dnd-kit (step reordering), MapLibre GL. Pages: Dashboard, Datasets, Dataset
+  Details, Cleaning, Features, Pipelines.
 
 ## Local development (without Docker)
 
