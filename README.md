@@ -1,25 +1,24 @@
 # Local Digital Twin — Orchestration Platform
 
 The orchestration layer of a Local Digital Twin (a live digital model of a city). It
-manages geospatial datasets, drives the **GraFlex** data platform to reshape/clean/analyse
-them, and runs external analytical **components** (ML services over REST) against them.
+manages geospatial datasets and builds **reusable pipelines** over them — cleaning and
+feature-engineering recipes, and a training stage — driving the **GraFlex** data platform
+for everything that touches the data.
 
-The platform does **no data processing itself**. It coordinates:
+The platform does **no data processing itself**. GraFlex — a sibling repository
+(`../graflex`) — owns the dataset rows in its own Postgres and does the reshaping, import,
+cleaning, feature engineering, EDA, and training-config validation. The platform drives it
+over HTTP, never via its database.
 
-- **GraFlex** — a sibling data platform (`../graflex`) that owns dataset rows in its own
-  Postgres and handles reshaping, import, cleaning, feature engineering, and EDA. Driven
-  over HTTP, never via its database.
-- **Components** — ML models behind REST endpoints. Adding one needs only a new
-  registered endpoint.
-
-The platform DB stores only metadata (dataset mapping, pipeline recipes, components,
-executions) plus a pointer to the GraFlex entity.
+The platform DB stores only metadata: each dataset's column mapping (plus a pointer to its
+GraFlex entities) and the pipelines. Cleaning and feature recipes live in GraFlex's config
+registry.
 
 ## Architecture
 
 ```
-React Frontend ──REST──► Spring Boot Backend ──HTTP──► GraFlex (+ own Postgres)
-                         (orchestration)        └────► Analytical Components
+React Frontend ──REST──► Spring Boot Backend ──HTTP──► GraFlex API ──► GraFlex Postgres
+                         (orchestration)                (data, recipes)
                                │
                                ▼
                          Platform Postgres (metadata only)
@@ -29,35 +28,45 @@ Two databases by design; the frontend talks only to the backend.
 
 ## Quick start
 
-The full stack runs from the **parent-level** compose, one directory up (alongside
-`graflex/`):
+GraFlex must be checked out next to this repository:
+
+```
+<parent>/
+├── Project/   ← this repository
+└── graflex/   ← GraFlex
+```
+
+Then, from this repository:
 
 ```bash
-cd ..                    # directory containing Project/ and graflex/
 docker compose up --build
 ```
 
-Then open **http://localhost:3000** (backend on `:8080`, GraFlex on `:8001`).
-
-> This repo's own `docker-compose.yml` runs the platform only; the backend still needs
-> GraFlex separately (`GRAFLEX_SERVICE_URL`). For a self-contained run, use the
-> parent-level compose. The backend starts with no components — register one first.
+Open **http://localhost:3000** (backend on `:8080`, GraFlex on `:8001`; the platform and
+GraFlex databases on `127.0.0.1:5433` and `:5434`). `docker compose down -v` stops the
+stack and drops all data.
 
 ## Workflow
 
-1. **Create a dataset** — upload station CSV(s), assign each column a role. GraFlex
-   reshapes and imports the rows.
-2. **Pipeline** — pick cleaning + feature steps, preview, commit. Recipes persist;
-   view the EDA report (raw vs. cleaned).
-3. **Execute** — select a dataset + component, map measurements, run. The result is
-   stored on the execution.
+1. **Datasets** — upload station CSV(s) and assign each column a role. GraFlex reshapes
+   and imports the rows.
+2. **Cleaning** — build reusable cleaning recipes: named, versioned, not tied to a
+   dataset. Preview a recipe against any dataset (rows, data quality, warnings for columns
+   the dataset lacks); nothing is written.
+3. **Features** — the same for feature-engineering recipes; a preview runs a dataset's raw
+   data through a chosen cleaning recipe first, in memory.
+4. **Pipelines** — add inputs (a dataset plus optional cleaning and feature recipes, by
+   `name@version`) and model the training stage on a canvas of GraFlex training blocks,
+   with model, optimisation and split settings. **Validate** checks the config in GraFlex;
+   training itself is not executed yet.
 
 ## Stack
 
 - **Backend:** Spring Boot, Java 25, PostgreSQL. Config via env:
   `SPRING_DATASOURCE_*`, `GRAFLEX_SERVICE_URL` (default `http://localhost:8001`).
-- **Frontend:** React + TypeScript (Vite), MUI, TanStack Query, Zustand, MapLibre GL,
-  Recharts. Pages: Dashboard, Datasets, Dataset Details, Pipeline, Components, Executions.
+- **Frontend:** React + TypeScript (Vite), MUI, TanStack Query, React Flow (pipeline
+  canvas), MapLibre GL. Pages: Dashboard, Datasets, Dataset Details, Cleaning, Features,
+  Pipelines.
 
 ## Local development (without Docker)
 
