@@ -1,35 +1,81 @@
-# Platform-only stack (postgres + backend + frontend). The backend needs GraFlex to
-# serve dataset uploads/reads — this file does NOT include it. For a full runnable stack
-# (platform + graflex), use the parent-level Thesis/docker-compose.yml.
+# The full stack: the orchestration platform (frontend + backend + its Postgres) and
+# GraFlex (its HTTP API + its own Postgres) on one Docker network.
+#
+#   docker compose up --build
+#
+# GraFlex is a sibling repository, expected next to this one (../graflex) — its API is built
+# from there. Services reach each other by name on the compose network. Two databases, by
+# design: the platform owns its metadata DB, GraFlex owns its data DB, and the platform talks
+# to GraFlex only over HTTP (never to its database).
+
+# A fixed project name keeps container and volume names (thesis-*, thesis_*-pgdata) the
+# same whichever directory compose is run from.
+name: thesis
+
 services:
-  postgres:
+  # --- Platform database (metadata: datasets, pipelines) ---------------------
+  platform-postgres:
     image: postgres:16
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-orchestrator}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - platform-pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5433:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-orchestrator}"]
       interval: 5s
       timeout: 5s
       retries: 10
 
+  # --- GraFlex database (dataset rows, schemas, recipes) ---------------------
+  graflex-postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${GRAFLEX_DB:-graflex}
+      POSTGRES_USER: ${GRAFLEX_DB_USER:-graflex}
+      POSTGRES_PASSWORD: ${GRAFLEX_DB_PASSWORD:-graflex}
+    volumes:
+      - graflex-pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5434:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${GRAFLEX_DB_USER:-graflex} -d ${GRAFLEX_DB:-graflex}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # --- GraFlex HTTP API (reshape, import, clean, features, training config) --
+  graflex-api:
+    build: ../graflex
+    depends_on:
+      graflex-postgres:
+        condition: service_healthy
+    environment:
+      GRAFLEX_DATABASE_URL: postgresql+psycopg2://${GRAFLEX_DB_USER:-graflex}:${GRAFLEX_DB_PASSWORD:-graflex}@graflex-postgres:5432/${GRAFLEX_DB:-graflex}
+      GRAFLEX_API_PORT: "8000"
+    ports:
+      - "${GRAFLEX_PORT:-8001}:8000"
+
+  # --- Platform backend (Spring orchestrator) --------------------------------
   backend:
     build: ./backend
     depends_on:
-      postgres:
+      platform-postgres:
         condition: service_healthy
+      graflex-api:
+        condition: service_started
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-orchestrator}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://platform-postgres:5432/${POSTGRES_DB:-orchestrator}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      # URL of the GraFlex data platform; start it separately (see parent compose).
-      GRAFLEX_SERVICE_URL: ${GRAFLEX_SERVICE_URL:-http://host.docker.internal:8001}
+      GRAFLEX_SERVICE_URL: http://graflex-api:8000
     ports:
       - "${BACKEND_PORT:-8080}:8080"
 
+  # --- Platform frontend (React, served by nginx, proxies /api -> backend) ----
   frontend:
     build:
       context: ./frontend
@@ -41,4 +87,5 @@ services:
       - "${FRONTEND_PORT:-3000}:80"
 
 volumes:
-  pgdata:
+  platform-pgdata:
+  graflex-pgdata:
